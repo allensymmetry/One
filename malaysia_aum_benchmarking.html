@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Malaysia Fund Manager AUM Benchmarking</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap');
+
+  :root {
+    --bg:       #0a0d14;
+    --surface:  #111520;
+    --surface2: #181d2e;
+    --border:   #1e2540;
+    --accent:   #00e5b4;
+    --accent2:  #5b6af8;
+    --accent3:  #ff6b6b;
+    --gold:     #f5c842;
+    --text:     #e8ecf5;
+    --muted:    #6b7599;
+    --conv:     #00e5b4;
+    --isl:      #5b6af8;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Poppins', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content:'';
+    position:fixed; inset:0;
+    background-image:
+      linear-gradient(rgba(0,229,180,.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,180,.03) 1px, transparent 1px);
+    background-size:40px 40px;
+    pointer-events:none; z-index:0;
+  }
+
+  .wrap { position:relative; z-index:1; max-width:1400px; margin:0 auto; padding:0 24px 60px; }
+
+  /* ── Header ── */
+  header {
+    padding:36px 0 28px;
+    border-bottom:1px solid var(--border);
+    margin-bottom:32px;
+    display:flex; align-items:flex-end; justify-content:space-between;
+    flex-wrap:wrap; gap:16px;
+  }
+  .hdr-left h1 {
+    font-weight:800; font-size:clamp(22px,4vw,40px);
+    letter-spacing:-1px; line-height:1.1;
+  }
+  .hdr-left h1 span { color:var(--accent); }
+  .hdr-left .sub {
+    margin-top:6px; font-size:11px; color:var(--muted);
+    letter-spacing:.08em; text-transform:uppercase;
+  }
+  .ver { font-size:10px; background:var(--surface2); border:1px solid var(--border);
+    color:var(--muted); padding:4px 10px; border-radius:20px; letter-spacing:.1em; }
+
+  /* ── Upload zone ── */
+  .upload-grid {
+    display:grid; grid-template-columns:1fr 1fr; gap:16px;
+    margin-bottom:28px;
+  }
+  @media(max-width:640px){ .upload-grid{ grid-template-columns:1fr; } }
+
+  .upload-card {
+    background:var(--surface);
+    border:2px dashed var(--border);
+    border-radius:14px; padding:24px;
+    cursor:pointer; transition:all .2s;
+    position:relative; overflow:hidden;
+  }
+  .upload-card:hover  { border-color:var(--accent); background:var(--surface2); }
+  .upload-card.loaded { border-style:solid; border-color:var(--accent); }
+  .upload-card.loaded.isl-card { border-color:var(--isl); }
+  .upload-card.drag   { border-color:var(--gold); background:rgba(245,200,66,.05); }
+
+  .upload-card input[type=file] {
+    position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%;
+  }
+  .uc-icon  { font-size:28px; margin-bottom:10px; }
+  .uc-title { font-weight:700; font-size:13px; margin-bottom:4px; }
+  .uc-sub   { font-size:11px; color:var(--muted); }
+  .uc-badge {
+    display:inline-flex; align-items:center; gap:6px;
+    margin-top:10px; font-size:11px; font-weight:600;
+    padding:4px 10px; border-radius:20px;
+  }
+  .uc-badge.conv-badge { background:rgba(0,229,180,.12); color:var(--conv); }
+  .uc-badge.isl-badge  { background:rgba(91,106,248,.15); color:var(--isl); }
+  .uc-status { font-size:11px; margin-top:8px; color:var(--muted); min-height:16px; }
+  .uc-status.ok  { color:var(--conv); }
+  .uc-status.err { color:var(--accent3); }
+
+  /* ── Generate button ── */
+  .gen-row {
+    display:flex; align-items:center; gap:16px;
+    margin-bottom:32px; flex-wrap:wrap;
+  }
+  .btn {
+    display:inline-flex; align-items:center; gap:8px;
+    border:none; padding:11px 24px; border-radius:9px;
+    font-family:'Poppins',sans-serif; font-weight:700; font-size:12px;
+    letter-spacing:.04em; cursor:pointer; transition:all .2s; white-space:nowrap;
+  }
+  .btn-primary { background:var(--accent); color:#000; }
+  .btn-primary:hover:not(:disabled) { background:#00ffca; transform:translateY(-1px); }
+  .btn-primary:disabled { opacity:.4; cursor:not-allowed; }
+  .btn-ghost {
+    background:var(--surface2); color:var(--muted);
+    border:1px solid var(--border);
+  }
+  .btn-ghost:hover:not(:disabled) { color:var(--text); border-color:var(--accent); transform:translateY(-1px); }
+  .btn-ghost:disabled { opacity:.4; cursor:not-allowed; }
+  .gen-hint { font-size:11px; color:var(--muted); }
+
+  /* ── Period selector ── */
+  .period-row {
+    display:flex; align-items:center; gap:12px;
+    margin-bottom:28px; flex-wrap:wrap;
+  }
+  .period-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+  .period-select {
+    background:var(--surface2); border:1px solid var(--border);
+    color:var(--text); font-family:'Poppins',sans-serif;
+    font-size:12px; padding:7px 12px; border-radius:8px;
+    cursor:pointer; outline:none; transition:border-color .2s;
+  }
+  .period-select:hover, .period-select:focus { border-color:var(--accent); }
+
+  /* ── Summary cards ── */
+  .summary-row {
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
+    gap:16px; margin-bottom:32px;
+  }
+  .card {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:12px; padding:20px; transition:border-color .2s;
+  }
+  .card:hover { border-color:var(--accent); }
+  .card .lbl  { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.1em; margin-bottom:10px; }
+  .card .val  { font-weight:800; font-size:26px; letter-spacing:-1px; line-height:1; }
+  .card .sub  { font-size:11px; color:var(--muted); margin-top:6px; }
+  .card-total .val { color:var(--gold); }
+  .card-conv  .val { color:var(--conv); }
+  .card-isl   .val { color:var(--isl);  }
+
+  /* ── Tabs ── */
+  .tabs {
+    display:flex; gap:4px; margin-bottom:28px;
+    background:var(--surface); border:1px solid var(--border);
+    padding:5px; border-radius:10px; width:fit-content;
+  }
+  .tab {
+    padding:8px 22px; border-radius:7px; border:none;
+    background:transparent; color:var(--muted);
+    font-family:'Poppins',sans-serif; font-weight:600; font-size:12px;
+    letter-spacing:.05em; cursor:pointer; transition:all .2s;
+  }
+  .tab.active { background:var(--surface2); color:var(--text); box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  .tab[data-tab="conventional"].active { color:var(--conv); }
+  .tab[data-tab="islamic"].active      { color:var(--isl);  }
+
+  /* ── Chart section ── */
+  .chart-section {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:14px; padding:28px; margin-bottom:28px;
+  }
+  .sec-hdr {
+    display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:24px; flex-wrap:wrap; gap:12px;
+  }
+  .sec-title {
+    font-weight:700; font-size:15px; letter-spacing:.02em;
+  }
+  .pill {
+    display:inline-block; font-size:10px; font-weight:500;
+    padding:2px 10px; border-radius:20px; margin-left:10px; vertical-align:middle;
+  }
+  .pill-conv { background:rgba(0,229,180,.12); color:var(--conv); }
+  .pill-isl  { background:rgba(91,106,248,.15); color:var(--isl); }
+
+  .canvas-wrap { width:100%; overflow-x:auto; }
+  .canvas-wrap canvas { display:block; min-width:500px; }
+
+  /* ── Empty / skeleton ── */
+  .empty {
+    text-align:center; padding:60px 20px; color:var(--muted);
+  }
+  .empty .ico { font-size:36px; margin-bottom:14px; }
+  .empty p    { font-size:13px; }
+  .empty .hint{ margin-top:8px; font-size:11px; opacity:.6; }
+  .skel {
+    width:100%; height:400px; border-radius:8px;
+    background:linear-gradient(90deg, var(--surface2) 25%, var(--border) 50%, var(--surface2) 75%);
+    background-size:200% 100%;
+    animation:shimmer 1.5s infinite;
+  }
+  @keyframes shimmer { to{ background-position:-200% 0; } }
+
+  /* ── Table ── */
+  .table-section {
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:14px; padding:28px; overflow-x:auto;
+  }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  thead th {
+    text-align:left; font-weight:700; font-size:10px;
+    text-transform:uppercase; letter-spacing:.1em;
+    color:var(--muted); padding:10px 14px;
+    border-bottom:1px solid var(--border);
+  }
+  th.r, td.r { text-align:right; }
+  tbody tr { border-bottom:1px solid rgba(30,37,64,.6); transition:background .15s; }
+  tbody tr:hover { background:var(--surface2); }
+  tbody tr:last-child { border-bottom:none; }
+  td { padding:12px 14px; vertical-align:middle; }
+  .td-rank { color:var(--muted); font-size:11px; width:40px; }
+  .td-name { font-weight:500; }
+  .td-type { width:110px; }
+  .badge {
+    display:inline-block; font-size:10px;
+    padding:3px 9px; border-radius:20px; letter-spacing:.04em;
+  }
+  .badge-conv { background:rgba(0,229,180,.1); color:var(--conv); border:1px solid rgba(0,229,180,.2); }
+  .badge-isl  { background:rgba(91,106,248,.1); color:var(--isl); border:1px solid rgba(91,106,248,.2); }
+  .badge-both { background:rgba(245,200,66,.1); color:var(--gold); border:1px solid rgba(245,200,66,.2); }
+  .aum-conv { color:var(--conv); font-weight:500; font-variant-numeric:tabular-nums; }
+  .aum-isl  { color:var(--isl);  font-weight:500; font-variant-numeric:tabular-nums; }
+  .aum-both { color:var(--gold); font-weight:600; font-variant-numeric:tabular-nums; }
+  .aum-na   { color:var(--muted); }
+
+  /* ── Tab panels ── */
+  .panel { display:none; }
+  .panel.active { display:block; }
+
+  /* ── Footer ── */
+  footer {
+    margin-top:40px; padding-top:20px;
+    border-top:1px solid var(--border);
+    display:flex; justify-content:space-between; align-items:center;
+    flex-wrap:wrap; gap:8px;
+    font-size:10px; color:var(--muted); letter-spacing:.05em;
+  }
+
+  /* ── Top 20 toggle ── */
+  .toggle-wrap {
+    display:flex; align-items:center; gap:10px;
+  }
+  .toggle-btn {
+    display:inline-flex; align-items:center; gap:8px;
+    background:var(--surface2); border:1px solid var(--border);
+    color:var(--muted); padding:7px 14px; border-radius:20px;
+    font-family:'Poppins',sans-serif; font-weight:600; font-size:11px;
+    letter-spacing:.04em; cursor:pointer; transition:all .2s;
+    white-space:nowrap; user-select:none;
+  }
+  .toggle-btn:hover { border-color:var(--gold); color:var(--text); }
+  .toggle-btn.active {
+    background:rgba(245,200,66,.12);
+    border-color:var(--gold);
+    color:var(--gold);
+  }
+  .toggle-track {
+    width:32px; height:18px; border-radius:9px;
+    background:var(--border); position:relative;
+    transition:background .2s; flex-shrink:0;
+  }
+  .toggle-btn.active .toggle-track { background:var(--gold); }
+  .toggle-knob {
+    position:absolute; top:3px; left:3px;
+    width:12px; height:12px; border-radius:50%;
+    background:#fff; transition:transform .2s;
+  }
+  .toggle-btn.active .toggle-knob { transform:translateX(14px); }
+
+  /* ── Changelog drawer ── */
+  .changelog {
+    display:none;
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:14px; margin-bottom:28px;
+    overflow:hidden;
+    animation: fadeSlideDown .2s ease;
+  }
+  .changelog.open { display:block; }
+  @keyframes fadeSlideDown {
+    from { opacity:0; transform:translateY(-8px); }
+    to   { opacity:1; transform:translateY(0); }
+  }
+  .cl-header {
+    display:flex; justify-content:space-between; align-items:center;
+    padding:16px 24px; border-bottom:1px solid var(--border);
+    background:var(--surface2);
+  }
+  .cl-title { font-weight:700; font-size:13px; letter-spacing:.02em; }
+  .cl-close {
+    background:none; border:none; color:var(--muted); font-size:14px;
+    cursor:pointer; padding:4px 8px; border-radius:6px; transition:all .15s;
+  }
+  .cl-close:hover { color:var(--text); background:var(--border); }
+  .cl-body { padding:20px 24px; display:flex; flex-direction:column; gap:0; }
+  .cl-entry {
+    display:grid; grid-template-columns:70px 100px 1fr;
+    gap:12px; align-items:baseline;
+    padding:14px 0; border-bottom:1px solid rgba(30,37,64,.5);
+    font-size:12px;
+  }
+  .cl-entry:last-child { border-bottom:none; }
+  .cl-entry.current .cl-ver { color:var(--accent); }
+  .cl-ver  { font-weight:700; font-size:13px; letter-spacing:.02em; color:var(--muted); }
+  .cl-date { color:var(--muted); font-size:11px; }
+  .cl-desc { color:var(--text); line-height:1.6; }
+  .cl-desc strong { color:var(--accent); font-weight:600; }
+  @media(max-width:600px){
+    .cl-entry { grid-template-columns:60px 1fr; }
+    .cl-date  { display:none; }
+  }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+  @keyframes spin   { to{transform:rotate(360deg);} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Header -->
+  <header>
+    <div class="hdr-left">
+      <h1>Malaysia Fund Manager<br><span>AUM Benchmarking</span></h1>
+      <div class="sub">Assets Under Management · Upload Excel · Instant Visualisation</div>
+    </div>
+    <span class="ver" id="verBadge" onclick="toggleChangelog()" title="View changelog" style="cursor:pointer">v1.4.0 ▾</span>
+  </header>
+
+  <!-- Changelog drawer -->
+  <div class="changelog" id="changelog">
+    <div class="cl-header">
+      <span class="cl-title">📋 Version History</span>
+      <button class="cl-close" onclick="toggleChangelog()">✕</button>
+    </div>
+    <div class="cl-body">
+      <div class="cl-entry current">
+        <div class="cl-ver">v1.4.0</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">
+          <strong>Version control panel</strong> — in-app changelog drawer (this panel).<br>
+          <strong>All Managers chart</strong> now correctly merges Conventional + Islamic AUM for companies that appear in both files, showing combined total per manager instead of listing them twice.
+        </div>
+      </div>
+      <div class="cl-entry">
+        <div class="cl-ver">v1.3.0</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">Added <strong>Top 20 + Others</strong> toggle on each chart panel. Companies ranked 21+ are collapsed into a single "Others (N)" gold bar. Toggle synced across all tabs.</div>
+      </div>
+      <div class="cl-entry">
+        <div class="cl-ver">v1.2.0</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">Replaced Claude API scraping with <strong>Excel upload interface</strong>. Drag-and-drop upload for Conv_AUM.xlsx and Islamic_AUM.xlsx. SheetJS parsing, period selector, full in-browser aggregation.</div>
+      </div>
+      <div class="cl-entry">
+        <div class="cl-ver">v1.1.0</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">Switched from horizontal to <strong>vertical canvas bar chart</strong> with animated grow, rounded tops, gradient fills, and <strong>Download PNG</strong> per tab.</div>
+      </div>
+      <div class="cl-entry">
+        <div class="cl-ver">v1.0.1</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">Typography — all fonts unified to <strong>Poppins</strong>, replacing Syne + DM Mono.</div>
+      </div>
+      <div class="cl-entry">
+        <div class="cl-ver">v1.0.0</div>
+        <div class="cl-date">2026-06-10</div>
+        <div class="cl-desc">Initial release. Dark-themed dashboard with Claude API web-search scraping, horizontal bar chart, All / Conventional / Islamic tabs, summary cards, data table with source links.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upload cards -->
+  <div class="upload-grid">
+
+    <div class="upload-card" id="drop-conv"
+         ondragover="onDrag(event,'conv')" ondragleave="offDrag('conv')" ondrop="onDrop(event,'conv')">
+      <input type="file" accept=".xlsx,.xls" id="file-conv" onchange="handleFile(this,'conv')">
+      <div class="uc-icon">📂</div>
+      <div class="uc-title">Conventional AUM</div>
+      <div class="uc-sub">Drop or click to upload Conv_AUM.xlsx</div>
+      <div class="uc-badge conv-badge">CONVENTIONAL</div>
+      <div class="uc-status" id="status-conv">No file loaded</div>
+    </div>
+
+    <div class="upload-card isl-card" id="drop-isl"
+         ondragover="onDrag(event,'isl')" ondragleave="offDrag('isl')" ondrop="onDrop(event,'isl')">
+      <input type="file" accept=".xlsx,.xls" id="file-isl" onchange="handleFile(this,'isl')">
+      <div class="uc-icon">📂</div>
+      <div class="uc-title">Islamic AUM</div>
+      <div class="uc-sub">Drop or click to upload Islamic_AUM.xlsx</div>
+      <div class="uc-badge isl-badge">ISLAMIC</div>
+      <div class="uc-status" id="status-isl">No file loaded</div>
+    </div>
+
+  </div>
+
+  <!-- Generate row -->
+  <div class="gen-row">
+    <button class="btn btn-primary" id="genBtn" onclick="generate()" disabled>
+      ▶ &nbsp;Generate Dashboard
+    </button>
+    <button class="btn btn-ghost" id="clearBtn" onclick="clearAll()" style="display:none">
+      ✕ &nbsp;Clear
+    </button>
+    <span class="gen-hint" id="genHint">Upload at least one file to generate the chart.</span>
+  </div>
+
+  <!-- Period selector (hidden until data loaded) -->
+  <div class="period-row" id="periodRow" style="display:none">
+    <span class="period-label">Period</span>
+    <select class="period-select" id="periodSel" onchange="onPeriodChange()"></select>
+    <span class="gen-hint" id="periodHint"></span>
+  </div>
+
+  <!-- Summary cards -->
+  <div class="summary-row" id="summaryRow" style="display:none">
+    <div class="card card-total">
+      <div class="lbl">Total AUM (All)</div>
+      <div class="val" id="s-total">—</div>
+      <div class="sub" id="s-total-sub">— entities</div>
+    </div>
+    <div class="card card-conv">
+      <div class="lbl">Conventional Total</div>
+      <div class="val" id="s-conv">—</div>
+      <div class="sub" id="s-conv-sub">— managers</div>
+    </div>
+    <div class="card card-isl">
+      <div class="lbl">Islamic Total</div>
+      <div class="val" id="s-isl">—</div>
+      <div class="sub" id="s-isl-sub">— managers</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Data Period</div>
+      <div class="val" id="s-period" style="color:var(--gold);font-size:18px">—</div>
+      <div class="sub" id="s-source">—</div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs" id="tabRow" style="display:none">
+    <button class="tab active" data-tab="all"          onclick="switchTab('all')">All Managers</button>
+    <button class="tab"        data-tab="conventional" onclick="switchTab('conventional')">Conventional</button>
+    <button class="tab"        data-tab="islamic"      onclick="switchTab('islamic')">Islamic</button>
+  </div>
+
+  <!-- Panel: All -->
+  <div class="panel active" id="panel-all">
+    <div class="chart-section">
+      <div class="sec-hdr">
+        <div class="sec-title">AUM Ranking — All Fund Managers</div>
+        <div class="toggle-wrap">
+          <button class="toggle-btn" id="tog-all" onclick="toggleTop20('all')">
+            <div class="toggle-track"><div class="toggle-knob"></div></div>
+            Top 20 + Others
+          </button>
+          <button class="btn btn-ghost" id="dl-all" onclick="dlPNG('canvas-all','AUM_All_Managers')" disabled>↓ &nbsp;Download PNG</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="wrap-all">
+        <div class="empty"><div class="ico">📊</div><p>No data yet</p><div class="hint">Upload Excel files above and click Generate</div></div>
+      </div>
+    </div>
+    <div class="table-section">
+      <div class="sec-hdr"><div class="sec-title">Data Table</div></div>
+      <table><thead><tr><th>#</th><th>Fund Manager</th><th>Type</th><th class="r">Total AUM</th><th class="r">Conv. AUM</th><th class="r">Islamic AUM</th></tr></thead>
+      <tbody id="tbl-all"></tbody></table>
+    </div>
+  </div>
+
+  <!-- Panel: Conventional -->
+  <div class="panel" id="panel-conventional">
+    <div class="chart-section">
+      <div class="sec-hdr">
+        <div class="sec-title">AUM Ranking <span class="pill pill-conv">CONVENTIONAL</span></div>
+        <div class="toggle-wrap">
+          <button class="toggle-btn" id="tog-conventional" onclick="toggleTop20('conventional')">
+            <div class="toggle-track"><div class="toggle-knob"></div></div>
+            Top 20 + Others
+          </button>
+          <button class="btn btn-ghost" id="dl-conventional" onclick="dlPNG('canvas-conventional','AUM_Conventional')" disabled>↓ &nbsp;Download PNG</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="wrap-conventional">
+        <div class="empty"><div class="ico">📊</div><p>No data yet</p></div>
+      </div>
+    </div>
+    <div class="table-section">
+      <div class="sec-hdr"><div class="sec-title">Conventional Fund Managers</div></div>
+      <table><thead><tr><th>#</th><th>Fund Manager</th><th class="r">AUM (RM)</th></tr></thead>
+      <tbody id="tbl-conventional"></tbody></table>
+    </div>
+  </div>
+
+  <!-- Panel: Islamic -->
+  <div class="panel" id="panel-islamic">
+    <div class="chart-section">
+      <div class="sec-hdr">
+        <div class="sec-title">AUM Ranking <span class="pill pill-isl">ISLAMIC</span></div>
+        <div class="toggle-wrap">
+          <button class="toggle-btn" id="tog-islamic" onclick="toggleTop20('islamic')">
+            <div class="toggle-track"><div class="toggle-knob"></div></div>
+            Top 20 + Others
+          </button>
+          <button class="btn btn-ghost" id="dl-islamic" onclick="dlPNG('canvas-islamic','AUM_Islamic')" disabled>↓ &nbsp;Download PNG</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="wrap-islamic">
+        <div class="empty"><div class="ico">📊</div><p>No data yet</p></div>
+      </div>
+    </div>
+    <div class="table-section">
+      <div class="sec-hdr"><div class="sec-title">Islamic Fund Managers</div></div>
+      <table><thead><tr><th>#</th><th>Fund Manager</th><th class="r">AUM (RM)</th></tr></thead>
+      <tbody id="tbl-islamic"></tbody></table>
+    </div>
+  </div>
+
+  <footer>
+    <span>Malaysia AUM Benchmarking Dashboard · v1.4.0</span>
+    <span id="footer-ts"></span>
+  </footer>
+</div>
+
+<script>
+// ─── STATE ────────────────────────────────────────────────────────────────────
+const S = {
+  conv: null,   // { periods:[], byCompany:{ company: { period: value } } }
+  isl:  null,
+  currentPeriod: null,
+  currentTab: 'all',
+  top20: false,           // toggle: show top 20 + Others bar
+};
+const animState = {};
+
+// ─── EXCEL PARSING ────────────────────────────────────────────────────────────
+/*
+  Both files share the same layout:
+    Row 1: headers  (col A=idx, B=Schemes or Islamic-flag, C=Name or Schemes...)
+    Row 2: month labels (pairs: same month repeated for Date + Value)
+    Row 3: "Date" / "Value" alternating
+    Data rows start where col A has a numeric string index
+
+  Conventional:  company = col E (index 4, 0-based)  | data cols start at col H (index 7)
+  Islamic:       company = col F (index 5, 0-based)  | data cols start at col I (index 8)
+                 (Islamic has an extra boolean col B)
+*/
+function parseWorkbook(wb, type) {
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+
+  // Detect layout: find row index where col A has '1' (first data row)
+  let dataStart = -1;
+  let headerRow = -1; // row with month labels
+  for (let r = 0; r < raw.length; r++) {
+    if (raw[r][0] === '1' || raw[r][0] === 1) { dataStart = r; break; }
+    // month label row: col 7 or 8 has a string like "May 2025"
+    if (typeof raw[r][7] === 'string' && /\w+ \d{4}/.test(raw[r][7])) headerRow = r;
+    if (typeof raw[r][8] === 'string' && /\w+ \d{4}/.test(raw[r][8])) headerRow = r;
+  }
+  if (dataStart === -1) throw new Error('Cannot find data rows in ' + type + ' file');
+
+  // Determine column offsets
+  // Islamic has boolean in col B, so company is col F (5), first data at col I (8)
+  // Conventional: company col E (4), first data at col H (7)
+  const isIsl = type === 'isl';
+  const coCol   = isIsl ? 5 : 4;
+  const dataCol = isIsl ? 8 : 7;
+
+  // Read month labels from headerRow
+  const periods = [];
+  const periodCols = []; // { period, valCol }
+  if (headerRow !== -1) {
+    const hRow = raw[headerRow];
+    for (let c = dataCol; c < hRow.length; c += 2) {
+      const label = hRow[c];
+      if (label && typeof label === 'string' && /\w+ \d{4}/.test(label)) {
+        periods.push(label);
+        periodCols.push({ period: label, valCol: c + 1 }); // value is next col
+      }
+    }
+  }
+  if (periods.length === 0) throw new Error('No period columns found in ' + type + ' file');
+
+  // Build { company -> { period -> totalAUM } }
+  const byCompany = {};
+  for (let r = dataStart; r < raw.length; r++) {
+    const row = raw[r];
+    if (!row[0]) continue; // skip blank / group header rows
+    const co = row[coCol];
+    if (!co || typeof co !== 'string' || !co.trim()) continue;
+    const company = co.trim();
+    if (!byCompany[company]) byCompany[company] = {};
+
+    for (const { period, valCol } of periodCols) {
+      const v = row[valCol];
+      if (v !== null && v !== undefined && !isNaN(parseFloat(v))) {
+        byCompany[company][period] = (byCompany[company][period] || 0) + parseFloat(v);
+      }
+    }
+  }
+
+  return { periods, byCompany };
+}
+
+// ─── FILE HANDLING ────────────────────────────────────────────────────────────
+function handleFile(input, type) {
+  const file = input.files[0];
+  if (!file) return;
+  readFile(file, type);
+}
+function onDrop(e, type) {
+  e.preventDefault();
+  offDrag(type);
+  const file = e.dataTransfer.files[0];
+  if (file) readFile(file, type);
+}
+function onDrag(e, type) {
+  e.preventDefault();
+  document.getElementById('drop-' + type).classList.add('drag');
+}
+function offDrag(type) {
+  document.getElementById('drop-' + type).classList.remove('drag');
+}
+
+function readFile(file, type) {
+  setStatus(type, '⏳ Reading…', '');
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(e.target.result, { type: 'array', cellDates: false });
+      const parsed = parseWorkbook(wb, type);
+      S[type] = parsed;
+      const companies = Object.keys(parsed.byCompany).length;
+      const periods   = parsed.periods.length;
+      setStatus(type,
+        `✓ ${file.name} — ${companies} companies, ${periods} periods`,
+        'ok');
+      document.getElementById('drop-' + type).classList.add('loaded');
+    } catch(err) {
+      setStatus(type, '✗ ' + err.message, 'err');
+      S[type] = null;
+    }
+    updateGenBtn();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function setStatus(type, msg, cls) {
+  const el = document.getElementById('status-' + type);
+  el.textContent = msg;
+  el.className = 'uc-status ' + cls;
+}
+
+function updateGenBtn() {
+  const hasData = S.conv || S.isl;
+  document.getElementById('genBtn').disabled = !hasData;
+  document.getElementById('genHint').textContent = hasData
+    ? 'Ready — click Generate Dashboard.'
+    : 'Upload at least one file to generate the chart.';
+}
+
+// ─── CHANGELOG ────────────────────────────────────────────────────────────────
+function toggleChangelog() {
+  const el = document.getElementById('changelog');
+  el.classList.toggle('open');
+  const badge = document.getElementById('verBadge');
+  badge.textContent = el.classList.contains('open') ? 'v1.4.0 ▴' : 'v1.4.0 ▾';
+}
+
+// ─── PERIOD SELECTOR ─────────────────────────────────────────────────────────
+function buildPeriodSelector() {
+  // Merge periods from both files, preserve order
+  const seen = new Set();
+  const allPeriods = [];
+  for (const src of [S.conv, S.isl]) {
+    if (!src) continue;
+    for (const p of src.periods) {
+      if (!seen.has(p)) { seen.add(p); allPeriods.push(p); }
+    }
+  }
+
+  const sel = document.getElementById('periodSel');
+  sel.innerHTML = '';
+  allPeriods.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = opt.textContent = p;
+    sel.appendChild(opt);
+  });
+
+  // Default to latest period
+  if (allPeriods.length) {
+    sel.value = allPeriods[allPeriods.length - 1];
+    S.currentPeriod = sel.value;
+  }
+  document.getElementById('periodRow').style.display = 'flex';
+}
+
+function onPeriodChange() {
+  S.currentPeriod = document.getElementById('periodSel').value;
+  renderDashboard();
+}
+
+// ─── TOP 20 LOGIC ─────────────────────────────────────────────────────────────
+function applyTop20(items, type) {
+  if (!S.top20 || items.length <= 20) return items;
+  const top  = items.slice(0, 20);
+  const rest = items.slice(20);
+  const othersAUM = rest.reduce((a, b) => a + (b.aum || 0), 0);
+  top.push({ name: `Others (${rest.length})`, type: type || 'others', aum: othersAUM, isOthers: true });
+  return top;
+}
+
+function toggleTop20(tab) {
+  S.top20 = !S.top20;
+  // Sync all three toggle buttons to same state
+  ['all','conventional','islamic'].forEach(t => {
+    const btn = document.getElementById('tog-' + t);
+    if (btn) btn.classList.toggle('active', S.top20);
+  });
+  if (S.currentPeriod) renderDashboard();
+}
+
+// ─── GENERATE ─────────────────────────────────────────────────────────────────
+function generate() {
+  buildPeriodSelector();
+  renderDashboard();
+  document.getElementById('summaryRow').style.display = 'grid';
+  document.getElementById('tabRow').style.display     = 'flex';
+  document.getElementById('clearBtn').style.display   = 'inline-flex';
+  document.getElementById('footer-ts').textContent =
+    'Generated: ' + new Date().toLocaleString('en-MY');
+}
+
+function renderDashboard() {
+  const period = S.currentPeriod;
+  if (!period) return;
+
+  // All Managers: merged conv+isl per company
+  const allItems  = buildItemsAll(period);
+
+  // Individual tabs: separate files
+  const convItems = buildItems(S.conv, period, 'conventional');
+  const islItems  = buildItems(S.isl,  period, 'islamic');
+  const sc        = sortByAUM(convItems);
+  const si        = sortByAUM(islItems);
+
+  // Apply Top 20 filter for charts only
+  const chartAll  = applyTop20(allItems, 'all');
+  const chartConv = applyTop20(sc,       'conventional');
+  const chartIsl  = applyTop20(si,       'islamic');
+
+  // Charts
+  renderChart('wrap-all',          'canvas-all',          chartAll);
+  renderChart('wrap-conventional', 'canvas-conventional', chartConv);
+  renderChart('wrap-islamic',      'canvas-islamic',       chartIsl);
+
+  // Tables always show full data
+  renderTableAll('tbl-all', allItems);
+  renderTable('tbl-conventional', sc,  false);
+  renderTable('tbl-islamic',       si, false);
+
+  // Summary uses merged all + individual totals
+  updateSummary(allItems, convItems, islItems, period);
+
+  // Enable DL buttons
+  ['all','conventional','islamic'].forEach(t => {
+    const b = document.getElementById('dl-' + t);
+    if (b) b.disabled = false;
+  });
+
+  document.getElementById('periodHint').textContent = `Showing data for ${period}`;
+}
+
+function buildItems(src, period, type) {
+  if (!src) return [];
+  return Object.entries(src.byCompany)
+    .map(([name, periods]) => ({
+      name,
+      type,
+      aum: periods[period] != null ? periods[period] / 1000 : null  // MYR mil → billions
+    }))
+    .filter(i => i.aum !== null && i.aum > 0);
+}
+
+// All Managers = merge Conv + Islamic per company name, summing where both exist
+function buildItemsAll(period) {
+  const convItems = buildItems(S.conv, period, 'conventional');
+  const islItems  = buildItems(S.isl,  period, 'islamic');
+
+  // Build lookup maps
+  const convMap = Object.fromEntries(convItems.map(i => [i.name, i.aum]));
+  const islMap  = Object.fromEntries(islItems.map(i => [i.name, i.aum]));
+
+  // Union of all company names
+  const allNames = new Set([...Object.keys(convMap), ...Object.keys(islMap)]);
+
+  const merged = [];
+  for (const name of allNames) {
+    const c = convMap[name] || 0;
+    const s = islMap[name]  || 0;
+    const total = c + s;
+    if (total <= 0) continue;
+
+    // Determine display type: both → 'both', else whichever has data
+    const type = (convMap[name] && islMap[name]) ? 'both'
+               : convMap[name] ? 'conventional'
+               : 'islamic';
+
+    merged.push({ name, type, aum: total, convAum: c || null, islAum: s || null });
+  }
+
+  return sortByAUM(merged);
+}
+
+function sortByAUM(arr) {
+  return [...arr].sort((a,b) => (b.aum||0) - (a.aum||0));
+}
+
+// ─── CLEAR ────────────────────────────────────────────────────────────────────
+function clearAll() {
+  S.conv = S.isl = S.currentPeriod = null;
+  S.top20 = false;
+  ['all','conventional','islamic'].forEach(t => {
+    const btn = document.getElementById('tog-' + t);
+    if (btn) btn.classList.remove('active');
+  });
+  ['conv','isl'].forEach(t => {
+    setStatus(t, 'No file loaded', '');
+    document.getElementById('drop-'+t).classList.remove('loaded','drag');
+    document.getElementById('file-'+t).value = '';
+  });
+  ['wrap-all','wrap-conventional','wrap-islamic'].forEach(id => {
+    document.getElementById(id).innerHTML =
+      '<div class="empty"><div class="ico">📊</div><p>No data yet</p></div>';
+  });
+  ['tbl-all','tbl-conventional','tbl-islamic'].forEach(id => {
+    document.getElementById(id).innerHTML = '';
+  });
+  ['dl-all','dl-conventional','dl-islamic'].forEach(id => {
+    const b = document.getElementById(id); if(b) b.disabled = true;
+  });
+  document.getElementById('summaryRow').style.display = 'none';
+  document.getElementById('tabRow').style.display     = 'none';
+  document.getElementById('periodRow').style.display  = 'none';
+  document.getElementById('clearBtn').style.display   = 'none';
+  updateGenBtn();
+}
+
+// ─── TABS ─────────────────────────────────────────────────────────────────────
+function switchTab(tab) {
+  S.currentTab = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab));
+}
+
+// ─── FORMAT ───────────────────────────────────────────────────────────────────
+function fmtAUM(v) {
+  if (v == null || isNaN(v)) return null;
+  if (v >= 1000) return `RM ${(v/1000).toFixed(2)}T`;
+  if (v >= 1)    return `RM ${v.toFixed(2)}B`;
+  return `RM ${(v*1000).toFixed(0)}M`;
+}
+
+// ─── CANVAS VERTICAL BAR CHART ────────────────────────────────────────────────
+function renderChart(wrapId, canvasId, items) {
+  const wrap = document.getElementById(wrapId);
+  if (!items.length) {
+    wrap.innerHTML = '<div class="empty"><div class="ico">📊</div><p>No data for this period</p></div>';
+    return;
+  }
+  wrap.innerHTML = `<canvas id="${canvasId}"></canvas>`;
+  setTimeout(() => drawChart(canvasId, items), 40);
+}
+
+function drawChart(canvasId, items) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+
+  const DPR   = window.devicePixelRatio || 1;
+  const WCSS  = canvas.parentElement.clientWidth || 900;
+  const n     = items.length;
+
+  const PAD_L  = 80, PAD_R = 24, PAD_T = 44, PAD_B = 120;
+  const HCSS   = Math.max(400, Math.min(540, 340 + n * 5));
+
+  canvas.style.width  = WCSS + 'px';
+  canvas.style.height = HCSS + 'px';
+  canvas.width  = WCSS * DPR;
+  canvas.height = HCSS * DPR;
+
+  const ctx = canvas.getContext('2d');
+  ctx.scale(DPR, DPR);
+
+  const cW = WCSS - PAD_L - PAD_R;
+  const cH = HCSS - PAD_T  - PAD_B;
+
+  const maxVal = Math.max(...items.map(i => i.aum || 0), 1);
+  function niceMax(v) {
+    const mag = Math.pow(10, Math.floor(Math.log10(v)));
+    const f   = v / mag;
+    const n   = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
+    return n * mag;
+  }
+  const yMax  = niceMax(maxVal * 1.18);
+  const GRIDS = 5;
+  const yStep = yMax / GRIDS;
+
+  const CONV_A = '#00e5b4', CONV_B = '#00b890';
+  const ISL_A  = '#5b6af8', ISL_B  = '#3b4de0';
+  const OTH_A  = '#f5c842', OTH_B  = '#c9a020';
+
+  // Background
+  ctx.fillStyle = '#111520';
+  ctx.fillRect(0, 0, WCSS, HCSS);
+
+  // Grid + Y labels
+  for (let i = 0; i <= GRIDS; i++) {
+    const yv  = yStep * i;
+    const ypx = PAD_T + cH - (yv / yMax) * cH;
+    ctx.strokeStyle = 'rgba(30,37,64,0.9)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3,4]);
+    ctx.beginPath(); ctx.moveTo(PAD_L, ypx); ctx.lineTo(PAD_L + cW, ypx); ctx.stroke();
+    ctx.setLineDash([]);
+    const lbl = yv >= 1000 ? `${(yv/1000).toFixed(0)}T`
+              : yv >= 1    ? `${yv % 1 === 0 ? yv.toFixed(0) : yv.toFixed(1)}B`
+              : yv > 0     ? `${(yv*1000).toFixed(0)}M` : '0';
+    ctx.fillStyle = '#6b7599';
+    ctx.font = '500 10px Poppins, sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText('RM ' + lbl, PAD_L - 8, ypx);
+  }
+
+  // X baseline
+  ctx.strokeStyle = '#1e2540'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(PAD_L, PAD_T + cH); ctx.lineTo(PAD_L + cW, PAD_T + cH); ctx.stroke();
+
+  const slotW = cW / n;
+  const barW  = slotW * 0.72;
+
+  // Animation
+  if (!animState[canvasId]) animState[canvasId] = { p: 0, raf: null };
+  const anim = animState[canvasId];
+  if (anim.raf) cancelAnimationFrame(anim.raf);
+  anim.p = 0;
+
+  function ease(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function frame() {
+    anim.p = Math.min(anim.p + 0.02, 1);
+    const p = ease(anim.p);
+
+    ctx.clearRect(PAD_L, PAD_T, cW, cH + 2);
+
+    // Redraw grid
+    for (let i = 0; i <= GRIDS; i++) {
+      const yv  = yStep * i;
+      const ypx = PAD_T + cH - (yv / yMax) * cH;
+      ctx.strokeStyle = 'rgba(30,37,64,0.9)'; ctx.lineWidth = 1;
+      ctx.setLineDash([3,4]);
+      ctx.beginPath(); ctx.moveTo(PAD_L, ypx); ctx.lineTo(PAD_L + cW, ypx); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    items.forEach((item, idx) => {
+      const x    = PAD_L + idx * slotW + (slotW - barW) / 2;
+      const base = PAD_T + cH;
+
+      const fullH = (item.aum / yMax) * cH;
+      const h     = fullH * p;
+      const r     = Math.min(5, barW / 3, h / 2 + 0.01);
+      const isC   = item.type === 'conventional';
+      const isO   = item.isOthers;
+      const isB   = item.type === 'both';
+
+      // Gradient bar
+      const topCol = isO ? OTH_A : isB ? OTH_A : isC ? CONV_A : ISL_A;
+      const botCol = isO ? OTH_B : isB ? OTH_B : isC ? CONV_B : ISL_B;
+      const grd = ctx.createLinearGradient(x, base - h, x, base);
+      grd.addColorStop(0, topCol);
+      grd.addColorStop(1, botCol);
+      ctx.fillStyle = grd;
+
+      ctx.beginPath();
+      ctx.moveTo(x + r, base - h);
+      ctx.lineTo(x + barW - r, base - h);
+      ctx.quadraticCurveTo(x + barW, base - h, x + barW, base - h + r);
+      ctx.lineTo(x + barW, base);
+      ctx.lineTo(x, base);
+      ctx.lineTo(x, base - h + r);
+      ctx.quadraticCurveTo(x, base - h, x + r, base - h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Dashed border for Others bar
+      if (isO && p > 0.5) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (p - 0.5) / 0.5) * 0.7;
+        ctx.strokeStyle = OTH_A;
+        ctx.lineWidth   = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x + r, base - h);
+        ctx.lineTo(x + barW - r, base - h);
+        ctx.quadraticCurveTo(x + barW, base - h, x + barW, base - h + r);
+        ctx.lineTo(x + barW, base);
+        ctx.lineTo(x, base);
+        ctx.lineTo(x, base - h + r);
+        ctx.quadraticCurveTo(x, base - h, x + r, base - h);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Sheen
+      const sheen = ctx.createLinearGradient(x, 0, x + barW, 0);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.07)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sheen; ctx.fill();
+
+      // Value label
+      if (p > 0.82) {
+        const alpha = Math.min(1, (p - 0.82) / 0.18);
+        const lbl   = fmtAUM(item.aum);
+        const fs    = Math.max(8, Math.min(11, barW / 5));
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `600 ${fs}px Poppins, sans-serif`;
+        ctx.fillStyle    = topCol;
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lbl, x + barW / 2, base - h - 4);
+        ctx.restore();
+      }
+    });
+
+    // X labels (always drawn)
+    items.forEach((item, idx) => {
+      const cx  = PAD_L + idx * slotW + slotW / 2;
+      const by  = PAD_T + cH + 10;
+      const isO = item.isOthers;
+      const isC = item.type === 'conventional';
+      const isB = item.type === 'both';
+      ctx.save();
+      ctx.translate(cx, by);
+      ctx.rotate(-Math.PI / 4);
+      const fs = Math.max(8, Math.min(10, slotW / 5));
+      ctx.font      = `500 ${fs}px Poppins, sans-serif`;
+      ctx.fillStyle = (isO || isB) ? '#f5c842' : isC ? '#c0f5ea' : '#c2c8ff';
+      ctx.textAlign    = 'right';
+      ctx.textBaseline = 'middle';
+      let name = item.name;
+      const maxLen = Math.floor(slotW / 3.2);
+      if (name.length > maxLen) name = name.slice(0, maxLen - 1) + '…';
+      ctx.fillText(name, 0, 0);
+      ctx.restore();
+    });
+
+    if (anim.p < 1) anim.raf = requestAnimationFrame(frame);
+  }
+
+  anim.raf = requestAnimationFrame(frame);
+}
+
+// ─── TABLE (All — with Conv + Islamic breakdown) ───────────────────────────────
+function renderTableAll(tbodyId, items) {
+  const tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  items.forEach((item, idx) => {
+    const typeLbl  = item.type === 'both' ? 'Both' : item.type === 'conventional' ? 'Conv.' : 'Islamic';
+    const badgeCls = item.type === 'both' ? 'both' : item.type === 'conventional' ? 'conv' : 'isl';
+    const totalCls = item.type === 'both' ? 'both' : item.type === 'conventional' ? 'conv' : 'isl';
+    const convCell = item.convAum  ? `<span class="aum-conv">${fmtAUM(item.convAum)}</span>`  : `<span class="aum-na">—</span>`;
+    const islCell  = item.islAum   ? `<span class="aum-isl">${fmtAUM(item.islAum)}</span>`    : `<span class="aum-na">—</span>`;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="td-rank">${idx+1}</td>
+      <td class="td-name">${item.name}</td>
+      <td class="td-type"><span class="badge badge-${badgeCls}">${typeLbl}</span></td>
+      <td class="r aum-${totalCls}">${fmtAUM(item.aum)}</td>
+      <td class="r">${convCell}</td>
+      <td class="r">${islCell}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// ─── TABLE ────────────────────────────────────────────────────────────────────
+function renderTable(tbodyId, items, showType) {
+  const tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  items.forEach((item, idx) => {
+    const isC = item.type === 'conventional';
+    const cls = isC ? 'conv' : 'isl';
+    const typeCell = showType
+      ? `<td class="td-type"><span class="badge badge-${cls}">${isC ? 'Conv.' : 'Islamic'}</span></td>` : '';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="td-rank">${idx+1}</td>
+      <td class="td-name">${item.name}</td>
+      ${typeCell}
+      <td class="r aum-${cls}">${fmtAUM(item.aum)}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// ─── SUMMARY ──────────────────────────────────────────────────────────────────
+function updateSummary(all, conv, isl, period) {
+  const fmt = v => v >= 1000 ? `RM ${(v/1000).toFixed(1)}T`
+                 : v >= 1   ? `RM ${v.toFixed(1)}B`
+                 : `RM ${(v*1000).toFixed(0)}M`;
+  const sum = arr => arr.reduce((a,b) => a + (b.aum||0), 0);
+
+  document.getElementById('s-total').textContent     = fmt(sum(all));
+  document.getElementById('s-conv').textContent      = conv.length ? fmt(sum(conv)) : '—';
+  document.getElementById('s-isl').textContent       = isl.length  ? fmt(sum(isl))  : '—';
+  document.getElementById('s-period').textContent    = period;
+  document.getElementById('s-total-sub').textContent = `${all.length} entities`;
+  document.getElementById('s-conv-sub').textContent  = `${conv.length} managers`;
+  document.getElementById('s-isl-sub').textContent   = `${isl.length} managers`;
+  document.getElementById('s-source').textContent    =
+    [S.conv ? 'Conv file loaded' : '', S.isl ? 'Islamic file loaded' : ''].filter(Boolean).join(' · ');
+}
+
+// ─── DOWNLOAD PNG ─────────────────────────────────────────────────────────────
+function dlPNG(canvasId, name) {
+  const c = document.getElementById(canvasId);
+  if (!c) return;
+  const a = document.createElement('a');
+  a.download = `${name}_${(S.currentPeriod||'').replace(' ','_')}_${new Date().toISOString().slice(0,10)}.png`;
+  a.href = c.toDataURL('image/png');
+  a.click();
+}
+
+// ─── RESIZE ───────────────────────────────────────────────────────────────────
+let rsTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(rsTimer);
+  rsTimer = setTimeout(() => {
+    if (!S.currentPeriod) return;
+    const period = S.currentPeriod;
+    const all    = buildItemsAll(period);
+    const conv   = buildItems(S.conv, period, 'conventional');
+    const isl    = buildItems(S.isl,  period, 'islamic');
+    if (document.getElementById('canvas-all'))          drawChart('canvas-all',          applyTop20(all,  'all'));
+    if (document.getElementById('canvas-conventional')) drawChart('canvas-conventional', applyTop20(sortByAUM(conv), 'conventional'));
+    if (document.getElementById('canvas-islamic'))      drawChart('canvas-islamic',       applyTop20(sortByAUM(isl),  'islamic'));
+  }, 200);
+});
+</script>
+</body>
+</html>

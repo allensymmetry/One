@@ -1,0 +1,1405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Settlement Extractor</title>
+<script>
+// Inline Markdown renderer — zero external dependencies
+const marked = { parse(md) {
+  if (!md) return '';
+  let h = md
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/^#{3} (.+)$/gm,'<h3>$1</h3>')
+    .replace(/^#{2} (.+)$/gm,'<h2>$1</h2>')
+    .replace(/^# (.+)$/gm,'<h1>$1</h1>')
+    .replace(/^---+$/gm,'<hr>')
+    .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g,'<em>$1</em>')
+    .replace(/`([^`]+)`/g,'<code>$1</code>');
+  // list items
+  h = h.replace(/^[-*] (.+)$/gm,'<li>$1</li>');
+  h = h.replace(/(<li>[\s\S]*?<\/li>\n?)+/g, s => '<ul>'+s+'</ul>');
+  // paragraphs
+  h = h.split(/\n{2,}/).map(b => {
+    b = b.trim(); if(!b) return '';
+    if (/^<(h[1-6]|ul|hr|li)/.test(b)) return b;
+    return '<p>' + b.replace(/\n/g,'<br>') + '</p>';
+  }).join('\n');
+  return h;
+}};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=DM+Sans:wght@300;400;500;600&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0e0f11; --surface: #16181c; --border: #2a2d35;
+    --accent: #7fff6b; --accent2: #4af0c4; --text: #e8eaf0;
+    --muted: #6b7080; --danger: #ff6b6b; --json-key: #4af0c4;
+    --json-str: #ffd080; --json-num: #b39ddb; --json-bool: #7fff6b;
+  }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 40px 24px; }
+  header { max-width: 920px; margin: 0 auto 48px; }
+  .logo { font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.15em; color: var(--accent); text-transform: uppercase; margin-bottom: 12px; }
+  h1 { font-size: clamp(28px, 4vw, 42px); font-weight: 300; line-height: 1.15; color: var(--text); margin-bottom: 8px; }
+  h1 span { color: var(--accent); font-weight: 600; }
+  .subtitle { font-size: 14px; color: var(--muted); font-weight: 300; }
+  main { max-width: 920px; margin: 0 auto; }
+  .dropzone { border: 1.5px dashed var(--border); border-radius: 12px; padding: 56px 32px; text-align: center; cursor: pointer; transition: all 0.2s ease; background: var(--surface); position: relative; margin-bottom: 32px; }
+  .dropzone:hover, .dropzone.drag-over { border-color: var(--accent); background: rgba(127,255,107,0.03); }
+  .dropzone input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+  .drop-icon { font-size: 36px; margin-bottom: 16px; display: block; }
+  .drop-label { font-size: 15px; color: var(--text); margin-bottom: 6px; }
+  .drop-sub { font-size: 12px; color: var(--muted); font-family: 'DM Mono', monospace; }
+  .results { display: flex; flex-direction: column; gap: 20px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; animation: slideIn 0.3s ease forwards; }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  .card-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.02); gap: 12px; flex-wrap: wrap; }
+  .card-filename { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--accent2); display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-filename::before { content: '◆'; color: var(--accent); font-size: 8px; flex-shrink: 0; }
+  .card-actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+  .btn { font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.05em; padding: 6px 14px; border-radius: 6px; cursor: pointer; border: none; transition: all 0.15s; text-transform: uppercase; white-space: nowrap; }
+  .btn-copy { background: rgba(127,255,107,0.1); color: var(--accent); border: 1px solid rgba(127,255,107,0.25); }
+  .btn-copy:hover { background: rgba(127,255,107,0.2); }
+  .btn-copy.copied { background: rgba(127,255,107,0.25); color: #fff; }
+  .btn-json { background: rgba(74,240,196,0.1); color: var(--accent2); border: 1px solid rgba(74,240,196,0.25); }
+  .btn-json:hover { background: rgba(74,240,196,0.2); }
+  .btn-json.copied { background: rgba(74,240,196,0.25); color: #fff; }
+  .btn-csv { background: rgba(255,208,128,0.1); color: #ffd080; border: 1px solid rgba(255,208,128,0.25); }
+  .btn-csv:hover { background: rgba(255,208,128,0.2); }
+  .btn-csv.copied { background: rgba(255,208,128,0.25); color: #fff; }
+  .btn-remove { background: rgba(255,107,107,0.08); color: var(--danger); border: 1px solid rgba(255,107,107,0.2); }
+  .btn-remove:hover { background: rgba(255,107,107,0.16); }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); padding: 0 20px; gap: 4px; }
+  .tab { font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; padding: 10px 14px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; transition: all 0.15s; background: none; border-top: none; border-left: none; border-right: none; }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-content { display: none; padding: 20px; }
+  .tab-content.active { display: block; }
+  /* Markdown preview */
+  .md-preview h1, .md-preview h2, .md-preview h3 { color: var(--accent); font-weight: 500; margin-bottom: 8px; margin-top: 16px; }
+  .md-preview h1 { font-size: 18px; }
+  .md-preview h2 { font-size: 15px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .md-preview p { font-size: 13px; line-height: 1.7; color: var(--text); margin-bottom: 10px; }
+  .md-preview strong { color: var(--accent2); font-weight: 600; }
+  .md-preview ul, .md-preview ol { padding-left: 20px; margin-bottom: 10px; }
+  .md-preview li { font-size: 13px; line-height: 1.6; color: var(--text); }
+  .md-preview hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+  /* Raw / JSON code blocks */
+  .md-raw { font-family: 'DM Mono', monospace; font-size: 12px; line-height: 1.7; color: #9da8b8; white-space: pre-wrap; word-break: break-word; }
+  /* Syntax-highlighted JSON */
+  .json-view { font-family: 'DM Mono', monospace; font-size: 12px; line-height: 1.8; white-space: pre-wrap; word-break: break-word; }
+  .json-view .jk { color: var(--json-key); }
+  .json-view .js { color: var(--json-str); }
+  .json-view .jn { color: var(--json-num); }
+  .json-view .jb { color: var(--json-bool); }
+  .json-view .jp { color: var(--muted); }
+  /* CSV table view */
+  .csv-view { width: 100%; border-collapse: collapse; font-family: 'DM Mono', monospace; font-size: 12px; }
+  .csv-view th { background: rgba(127,255,107,0.08); color: var(--accent); font-weight: 500; text-align: left; padding: 8px 12px; border: 1px solid var(--border); white-space: nowrap; }
+  .csv-view td { padding: 7px 12px; border: 1px solid var(--border); color: var(--text); vertical-align: top; word-break: break-word; }
+  .csv-view tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+  .csv-raw { font-family: 'DM Mono', monospace; font-size: 12px; line-height: 1.7; color: #ffd080; white-space: pre-wrap; word-break: break-word; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .csv-section-label { font-family: 'DM Mono', monospace; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; margin-top: 16px; }
+  .csv-section-label:first-child { margin-top: 0; }
+
+
+  /* ── Combined tab ── */
+  .app-tab.combined-tab.active { color: var(--accent2); border-bottom-color: var(--accent2); }
+  .combined-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+  .combined-legend { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .legend-tick { color: var(--accent); font-size: 13px; }
+  .legend-msg  { color: var(--accent2); font-size: 10px; }
+  .legend-pdf  { color: #ffd080; font-size: 10px; }
+  .combined-actions { display: flex; gap: 8px; }
+  /* row tinting */
+  /* Matched pair rows — group 1 (even groupId) */
+  .combined-row-matched td { background: rgba(127,255,107,0.05) !important; }
+  .combined-row-matched:hover td { background: rgba(127,255,107,0.10) !important; }
+  /* Alternate shade for group 2+ (odd groupId) */
+  .combined-row-matched-alt td { background: rgba(74,200,255,0.05) !important; }
+  .combined-row-matched-alt:hover td { background: rgba(74,200,255,0.10) !important; }
+  /* Top border on first row of each matched pair */
+  .pair-top td { border-top: 2px solid rgba(127,255,107,0.35) !important; }
+  /* Bottom border on second row of each matched pair */
+  .pair-bottom td { border-bottom: 2px solid rgba(127,255,107,0.35) !important; }
+  /* Left accent stripe on all matched rows */
+  .combined-row-matched td:first-child,
+  .combined-row-matched-alt td:first-child { border-left: 3px solid var(--accent) !important; }
+  /* Tick cell styles */
+  .tick-yes { color: var(--accent) !important; font-size: 15px; font-weight: 700; }
+  .tick-no  { color: var(--border) !important; font-size: 15px; }
+  .combined-row-msg td { background: rgba(74,240,196,0.03) !important; }
+  .combined-row-pdf td { background: rgba(255,208,128,0.03) !important; }
+  .tick-cell { text-align: center; width: 32px; }
+  .source-badge { font-family: 'DM Mono', monospace; font-size: 9px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+  .badge-msg  { background: rgba(74,240,196,0.15); color: var(--accent2); }
+  .badge-eml  { background: rgba(180,130,255,0.15); color: #b48aff; }
+  .badge-pdf  { background: rgba(255,208,128,0.15); color: #ffd080; }
+
+  /* ── App-level tab switcher ── */
+  .app-tabs { display: flex; gap: 0; margin-bottom: 32px; border-bottom: 2px solid var(--border); }
+  .app-tab { font-family: 'DM Mono', monospace; font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 28px; cursor: pointer; background: none; border: none; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -2px; transition: all 0.15s; }
+  .app-tab:hover { color: var(--text); }
+  .app-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .app-tab.pdf-tab.active { color: #ffd080; border-bottom-color: #ffd080; }
+  .app-panel { display: none; }
+  .app-panel.active { display: block; }
+  /* ── PDF dropzone variant ── */
+  .dropzone-pdf { border-color: rgba(255,208,128,0.3); }
+  .dropzone-pdf:hover, .dropzone-pdf.drag-over { border-color: #ffd080; background: rgba(255,208,128,0.03); }
+  /* ── Settlement data table ── */
+  .pdf-table-wrap { overflow-x: auto; margin-top: 8px; }
+  .pdf-status { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--muted); margin-bottom: 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .pdf-status-count { color: #ffd080; font-weight: 600; }
+  .settlement-table { width: 100%; border-collapse: collapse; font-family: 'DM Mono', monospace; font-size: 12px; }
+  .settlement-table th { background: rgba(255,208,128,0.1); color: #ffd080; font-weight: 600; text-align: left; padding: 10px 14px; border: 1px solid var(--border); white-space: nowrap; position: sticky; top: 0; }
+  .settlement-table td { padding: 9px 14px; border: 1px solid var(--border); color: var(--text); vertical-align: top; white-space: nowrap; }
+  .settlement-table tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+  .settlement-table tr:hover td { background: rgba(255,208,128,0.04); }
+  .settlement-table td.isin { color: var(--accent2); font-weight: 600; }
+  .settlement-table td.filename { color: var(--muted); font-size: 11px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+  .settlement-table td.empty { color: var(--muted); font-style: italic; }
+  .pdf-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .btn-pdf-clear { background: rgba(255,107,107,0.08); color: var(--danger); border: 1px solid rgba(255,107,107,0.2); }
+  .btn-pdf-clear:hover { background: rgba(255,107,107,0.16); }
+  .btn-pdf-csv { background: rgba(255,208,128,0.1); color: #ffd080; border: 1px solid rgba(255,208,128,0.25); }
+  .btn-pdf-csv:hover { background: rgba(255,208,128,0.2); }
+  .btn-pdf-csv.copied { background: rgba(255,208,128,0.25); color: #fff; }
+  .pdf-empty { text-align: center; padding: 48px 24px; color: var(--muted); font-family: 'DM Mono', monospace; font-size: 13px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: #ffd080; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: middle; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Error */
+  .error-card { padding: 16px 20px; font-size: 13px; color: var(--danger); font-family: 'DM Mono', monospace; }
+  /* Batch bar */
+  .batch-bar { display: none; align-items: center; justify-content: space-between; margin-bottom: 16px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; gap: 12px; flex-wrap: wrap; }
+  .batch-bar.visible { display: flex; }
+  .batch-actions { display: flex; gap: 8px; }
+  .btn-copy-all { font-family: 'DM Mono', monospace; font-size: 11px; padding: 6px 16px; border-radius: 6px; cursor: pointer; background: var(--accent); color: #0e0f11; border: none; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; transition: opacity 0.15s; white-space: nowrap; }
+  .btn-copy-all:hover { opacity: 0.85; }
+  .btn-copy-all-json { font-family: 'DM Mono', monospace; font-size: 11px; padding: 6px 16px; border-radius: 6px; cursor: pointer; background: var(--accent2); color: #0e0f11; border: none; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; transition: opacity 0.15s; white-space: nowrap; }
+  .btn-copy-all-json:hover { opacity: 0.85; }
+</style>
+<!-- PDF.js for client-side PDF text extraction -->
+
+</head>
+<body>
+<header>
+  <div class="logo">// Settlement Extractor</div>
+  <h1><span>Settlement</span> Data Extractor</h1>
+  <p class="subtitle">Extract settlement information from Outlook .msg / .eml emails or PDF confirmation notes</p>
+</header>
+<main>
+  <!-- App-level tab switcher -->
+  <div class="app-tabs">
+    <button class="app-tab active" data-panel="panel-msg">📨 &nbsp;MSG / EML Emails</button>
+    <button class="app-tab pdf-tab" data-panel="panel-pdf">📄 &nbsp;PDF Confirmations</button>
+    <button class="app-tab combined-tab" data-panel="panel-combined">🔗 &nbsp;Combined View</button>
+  </div>
+
+  <!-- ── MSG Panel ── -->
+  <div class="app-panel active" id="panel-msg">
+    <div class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" multiple accept=".msg,.eml">
+      <span class="drop-icon">📨</span>
+      <div class="drop-label">Drop .msg or .eml files here or click to browse</div>
+      <div class="drop-sub">Multiple files supported · Processed locally in your browser</div>
+    </div>
+    <div class="batch-bar" id="batchBar">
+      <span id="batchCount" style="color:var(--muted)"></span>
+      <div class="batch-actions">
+        <button class="btn-copy-all" id="copyAllMd">Copy All Markdown</button>
+        <button class="btn-copy-all-json" id="copyAllJson">Copy All JSON</button>
+        <button class="btn-copy-all-json" id="copyAllCsv" style="background:#ffd080;">Copy All CSV</button>
+      </div>
+    </div>
+    <div class="results" id="results"></div>
+  </div>
+
+  <!-- ── PDF Panel ── -->
+  <div class="app-panel" id="panel-pdf">
+    <div class="dropzone dropzone-pdf" id="dropzonePdf">
+      <input type="file" id="fileInputPdf" multiple accept=".pdf">
+      <span class="drop-icon">📄</span>
+      <div class="drop-label">Drop PDF confirmation notes here or click to browse</div>
+      <div class="drop-sub">Multiple files supported · Text-based PDFs only · Processed locally</div>
+    </div>
+    <div id="pdfResults">
+      <div class="pdf-empty" id="pdfEmpty">No PDFs uploaded yet — drop files above to extract settlement data</div>
+      <div id="pdfTableArea" style="display:none;">
+        <div class="pdf-status">
+          <span id="pdfStatusText"></span>
+          <span id="pdfSpinner" style="display:none;"><span class="spinner"></span>Processing…</span>
+        </div>
+        <div class="pdf-table-wrap">
+          <table class="settlement-table" id="settlementTable">
+            <thead><tr id="settlementHead"></tr></thead>
+            <tbody id="settlementBody"></tbody>
+          </table>
+        </div>
+        <div class="pdf-actions">
+          <button class="btn btn-pdf-csv" id="btnExportCsv">Export CSV</button>
+          <button class="btn btn-pdf-clear" id="btnClearPdf">Clear All</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Combined Panel ── -->
+  <div class="app-panel" id="panel-combined">
+    <div class="combined-header">
+      <div class="combined-legend">
+        <span class="legend-tick">✔</span> Both MSG/EML &amp; PDF rows shown when matched — tick on each
+        &nbsp;&nbsp;
+        <span class="legend-msg">◆</span> MSG only
+        &nbsp;&nbsp;
+        <span class="legend-pdf">▲</span> PDF only
+      </div>
+      <div class="combined-actions">
+        <button class="btn btn-pdf-csv" id="btnExportCombined">Export CSV</button>
+        <button class="btn btn-pdf-clear" id="btnRefreshCombined">Refresh</button>
+      </div>
+    </div>
+    <div id="combinedEmpty" class="pdf-empty">Upload .msg files and/or PDFs in their tabs — data will appear here automatically</div>
+    <div id="combinedTableWrap" style="display:none;">
+      <div class="pdf-table-wrap">
+        <table class="settlement-table" id="combinedTable">
+          <thead><tr id="combinedHead"></tr></thead>
+          <tbody id="combinedBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+// ── CFB / MSG parser ────────────────────────────────────────────────────────
+function readUint16LE(b,o){return b[o]|(b[o+1]<<8);}
+function readUint32LE(b,o){return (b[o]|(b[o+1]<<8)|(b[o+2]<<16)|(b[o+3]<<24))>>>0;}
+
+class CFB {
+  constructor(bytes) {
+    this.b=bytes; this.ss=1<<readUint16LE(bytes,30); this.mss=1<<readUint16LE(bytes,32);
+    this.msc=readUint32LE(bytes,56); this.fat=this._readFAT(); this.dir=this._readDir();
+    this.ms=null; this.mfat=this._readMiniFAT();
+  }
+  _sec(id){return (id+1)*this.ss;}
+  _readFAT(){
+    const d=[];
+    for(let i=0;i<109;i++){const id=readUint32LE(this.b,76+i*4);if(id>=0xFFFFFFFE)break;d.push(id);}
+    const fat=[];
+    for(const sid of d){const o=this._sec(sid);for(let i=0;i<this.ss/4;i++)fat.push(readUint32LE(this.b,o+i*4));}
+    return fat;
+  }
+  _chain(s){const c=[];let id=s;while(id!==0xFFFFFFFE&&id!==0xFFFFFFFF&&id<this.fat.length){c.push(id);id=this.fat[id];}return c;}
+  _rs(s,sz){
+    const c=this._chain(s);const out=new Uint8Array(sz!==undefined?sz:c.length*this.ss);let w=0;
+    for(const sid of c){const o=this._sec(sid);const n=Math.min(this.ss,out.length-w);out.set(this.b.subarray(o,o+n),w);w+=n;}
+    return out;
+  }
+  _readDir(){
+    const ds=readUint32LE(this.b,48);const data=this._rs(ds);const entries=[];
+    for(let i=0;i*128<data.length;i++){
+      const o=i*128;const nl=readUint16LE(data,o+64);const tp=data[o+66];if(tp===0)continue;
+      const nb=data.subarray(o,o+Math.max(0,nl-2));const name=new TextDecoder('utf-16le').decode(nb);
+      const cid=readUint32LE(data,o+76);const sl=readUint32LE(data,o+68);const sr=readUint32LE(data,o+72);
+      const st=readUint32LE(data,o+116);const sz=readUint32LE(data,o+120);
+      entries.push({name,type:tp,childId:cid,sibLeft:sl,sibRight:sr,start:st,size:sz,id:i});
+    }
+    return entries;
+  }
+  _readMiniFAT(){
+    const s=readUint32LE(this.b,60);const c=readUint32LE(this.b,64);if(c===0)return[];
+    const data=this._rs(s,c*this.ss);const fat=[];for(let i=0;i<data.length/4;i++)fat.push(readUint32LE(data,i*4));return fat;
+  }
+  _getMiniStream(){
+    if(this.ms)return this.ms;const root=this.dir.find(e=>e.id===0);
+    if(!root||root.start===0xFFFFFFFE)return null;this.ms=this._rs(root.start,root.size);return this.ms;
+  }
+  _rms(s,sz){
+    const ms=this._getMiniStream();if(!ms)return new Uint8Array(0);
+    const c=[];let id=s;while(id!==0xFFFFFFFE&&id<this.mfat.length){c.push(id);id=this.mfat[id];}
+    const out=new Uint8Array(sz);let w=0;
+    for(const sid of c){const o=sid*this.mss;const n=Math.min(this.mss,out.length-w);out.set(ms.subarray(o,o+n),w);w+=n;}
+    return out;
+  }
+  getStream(s,sz){return(sz<this.msc&&s!==0xFFFFFFFE)?this._rms(s,sz):this._rs(s,sz);}
+  _trav(id){
+    if(id===0xFFFFFFFF)return[];const n=this.dir.find(e=>e.id===id);if(!n)return[];
+    return[...this._trav(n.sibLeft),n,...this._trav(n.sibRight)];
+  }
+  children(id){const n=this.dir.find(e=>e.id===id);if(!n||n.childId===0xFFFFFFFF)return[];return this._trav(n.childId);}
+}
+
+function getString(pid,children,cfb){
+  for(const pt of[0x001F,0x001E]){
+    const tag=`__substg1.0_${pid.toString(16).toUpperCase().padStart(4,'0')}${pt.toString(16).toUpperCase().padStart(4,'0')}`;
+    const e=children.find(x=>x.name===tag);
+    if(e&&e.size>0){
+      const d=cfb.getStream(e.start,e.size);
+      return pt===0x001F?new TextDecoder('utf-16le').decode(d).replace(/\0/g,''):new TextDecoder('windows-1252').decode(d).replace(/\0/g,'');
+    }
+  }
+  return null;
+}
+
+function parseMSG(bytes){
+  const cfb=new CFB(bytes);const ch=cfb.children(0);
+  const rdirs=ch.filter(e=>e.name.startsWith('__recip_version1.0_#')&&e.type===1);
+  const recipients=[];
+  for(const rd of rdirs){
+    const rc=cfb.children(rd.id);
+    const name=getString(0x3001,rc,cfb)||getString(0x0E04,rc,cfb)||'';
+    const email=getString(0x39FE,rc,cfb)||getString(0x0076,rc,cfb)||getString(0x3003,rc,cfb)||'';
+    let rtype='To';
+    const ps=rc.find(e=>e.name==='__properties_version1.0');
+    if(ps){
+      const d=cfb.getStream(ps.start,ps.size);
+      for(let i=8;i+16<=d.length;i+=16){
+        const pid2=readUint16LE(d,i+2);
+        if(pid2===0x0C15){const v=readUint32LE(d,i+8);rtype=v===2?'CC':v===3?'BCC':'To';break;}
+      }
+    }
+    if(name||email)recipients.push({name,email,type:rtype});
+  }
+  const subject=getString(0x0037,ch,cfb)||'(No Subject)';
+  const senderName=getString(0x0C1A,ch,cfb)||'';
+  const senderEmail=getString(0x0C1F,ch,cfb)||'';
+  const displayTo=getString(0x0E04,ch,cfb)||'';
+  const displayCC=getString(0x0E03,ch,cfb)||'';
+  const body=getString(0x1000,ch,cfb)||'';
+  let sentTime=null;
+  const ps=ch.find(e=>e.name==='__properties_version1.0');
+  if(ps){
+    const d=cfb.getStream(ps.start,ps.size);
+    for(let i=32;i+16<=d.length;i+=16){
+      const pt=readUint16LE(d,i);const pid=readUint16LE(d,i+2);
+      if(pid===0x0039&&pt===0x0040){
+        const lo=readUint32LE(d,i+8);const hi=readUint32LE(d,i+12);
+        const ft=hi*0x100000000+lo;const ms=ft/10000-11644473600000;
+        sentTime=new Date(ms).toUTCString();break;
+      }
+    }
+  }
+  return{subject,senderName,senderEmail,displayTo,displayCC,recipients,body,sentTime};
+}
+
+// ── Body key:value parser ───────────────────────────────────────────────────
+// Splits on the FIRST colon in each line; skips lines with no colon.
+// Trims whitespace from both key and value.
+function parseBodyKV(bodyText){
+  const obj={};
+  let isinCount=0;
+
+  // ── Step 1: Extract all ISINs globally from the full body text ──────────────
+  const isinGlobal=/ISIN\s*:\s*([A-Z0-9]{6,20})/gi;
+  const seenISINs=new Set();
+  let isinGlobalMatch;
+  while((isinGlobalMatch=isinGlobal.exec(bodyText))!==null){
+    const code=isinGlobalMatch[1].trim().toUpperCase();
+    if(!seenISINs.has(code)){
+      seenISINs.add(code);
+      isinCount++;
+      obj[`ISIN_${isinCount}`]=code;
+    }
+  }
+
+  // ── Step 2: Multi-column line parsing ───────────────────────────────────────
+  // VCON Bloomberg emails use a two-column fixed-width layout where a single
+  // line can contain two or more "Key : Value" pairs separated by long runs
+  // of whitespace, e.g.:
+  //   "Price     : 100.04000    Return   : 3.96100"
+  //   "SELLS   : 4.8M  (M)...  Issuer      : UEM EDGENTA"
+  //
+  // Strategy: split each line on 2+ whitespace chars that are immediately
+  // followed by a Key-like token (letter/*, word chars, ≤30 chars, then colon).
+  // This turns multi-column lines into individual "Key : Value" segments.
+  //
+  // Also handles single-column lines with no split (they become one segment).
+  // If a segment has an empty value, the next non-empty non-key line is used.
+
+  // Regex used to detect the start of a new key inside a line (2+ spaces before key)
+  const MULTI_SPLIT = /\s{2,}(?=[A-Za-z\*][A-Za-z0-9\s\*]{0,30}?\s*:)/g;
+
+  // A line that starts with a key pattern
+  const KEY_LINE = /^([A-Za-z\*][A-Za-z0-9\s\*\/\-\.]{0,38}?)\s*:\s*(.*)/;
+
+  function storeKV(key, value) {
+    key = key.trim();
+    value = value.trim();
+    if (!key || !/[A-Za-z]/.test(key)) return;
+    if (key.length > 40) return;
+    if (/^ISIN$/i.test(key)) return; // already handled globally
+    if (key in obj) {
+      if (!Array.isArray(obj[key])) obj[key] = [obj[key]];
+      obj[key].push(value);
+    } else {
+      obj[key] = value;
+    }
+  }
+
+  const lines = bodyText.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+
+    // Split line into segments on multi-column boundaries
+    const segments = line.split(MULTI_SPLIT);
+
+    for (const seg of segments) {
+      const trimmed = seg.trim();
+      if (!trimmed) continue;
+
+      const m = KEY_LINE.exec(trimmed);
+      if (!m) continue;
+
+      const key   = m[1].trim();
+      let   value = m[2].trim();
+
+      // If value is empty after the colon, look ahead to the next non-empty line
+      // (only if it doesn't itself look like a key:value line)
+      if (!value) {
+        for (let j = i + 1; j < lines.length; j++) {
+          const next = lines[j].trim();
+          if (!next) continue;
+          if (!KEY_LINE.test(next)) value = next;
+          break;
+        }
+      }
+
+      storeKV(key, value);
+    }
+  }
+
+  return obj;
+}
+
+
+// ── JSON builder ────────────────────────────────────────────────────────────
+function buildJSON(msg){
+  const body_fields=parseBodyKV(msg.body);
+  const obj={
+    subject: msg.subject,
+    recipients: msg.recipients.map(r=>({name:r.name,email:r.email,type:r.type})),
+    body_fields
+  };
+  return obj;
+}
+
+// ── Markdown builder ────────────────────────────────────────────────────────
+function buildMarkdown(fn,msg){
+  const lines=['# '+msg.subject,'','## Email Details',''];
+  if(msg.senderName||msg.senderEmail){
+    const from=msg.senderName&&msg.senderEmail?`${msg.senderName} <${msg.senderEmail}>`:(msg.senderName||msg.senderEmail);
+    lines.push('**From:** '+from);
+  }
+  if(msg.sentTime)lines.push('**Date:** '+msg.sentTime);
+  lines.push('','## Recipients','');
+  const to=msg.recipients.filter(r=>r.type==='To');
+  const cc=msg.recipients.filter(r=>r.type==='CC');
+  const bcc=msg.recipients.filter(r=>r.type==='BCC');
+  if(msg.recipients.length>0){
+    if(to.length){lines.push('**To:**');for(const r of to)lines.push('- '+(r.name&&r.email?`${r.name} <${r.email}>`:(r.name||r.email)));}
+    if(cc.length){lines.push('');lines.push('**CC:**');for(const r of cc)lines.push('- '+(r.name&&r.email?`${r.name} <${r.email}>`:(r.name||r.email)));}
+    if(bcc.length){lines.push('');lines.push('**BCC:**');for(const r of bcc)lines.push('- '+(r.name&&r.email?`${r.name} <${r.email}>`:(r.name||r.email)));}
+  } else {
+    if(msg.displayTo)lines.push('**To:** '+msg.displayTo);
+    if(msg.displayCC)lines.push('**CC:** '+msg.displayCC);
+  }
+  lines.push('','## Body','',msg.body.trim()||'*(No body content)*');
+  return lines.join('\n');
+}
+
+// ── Syntax highlight JSON string ────────────────────────────────────────────
+function highlightJSON(str){
+  return str
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/("(\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, match=>{
+      let cls='jn';
+      if(/^"/.test(match)){cls=/:$/.test(match)?'jk':'js';}
+      else if(/true|false/.test(match)){cls='jb';}
+      else if(/null/.test(match)){cls='jp';}
+      return `<span class="${cls}">${match}</span>`;
+    });
+}
+
+// ── CSV builder ─────────────────────────────────────────────────────────────
+// Produces TWO sections separated by a blank line:
+//   1. Recipients table  (name, email, type)
+//   2. Fields table      (key, value) — subject + all body_fields
+
+function csvCell(v){
+  const s=String(v===null||v===undefined?'':v);
+  // Wrap in quotes if contains comma, newline, or quote
+  if(/[",\r\n]/.test(s))return '"'+s.replace(/"/g,'""')+'"';
+  return s;
+}
+
+function buildCSV(jsonObj){
+  const lines=[];
+
+  // Section 1 — Recipients
+  lines.push('Section,Name,Email,Type');
+  for(const r of jsonObj.recipients){
+    lines.push([csvCell('Recipients'),csvCell(r.name),csvCell(r.email),csvCell(r.type)].join(','));
+  }
+  lines.push('');
+
+  // Section 2 — Fields (subject if present + body_fields)
+  lines.push('Section,Key,Value');
+  if(jsonObj.subject) lines.push([csvCell('Fields'),csvCell('subject'),csvCell(jsonObj.subject)].join(','));
+  for(const [k,v] of Object.entries(jsonObj.body_fields)){
+    const val=Array.isArray(v)?v.join('; '):v;
+    lines.push([csvCell('Fields'),csvCell(k),csvCell(val)].join(','));
+  }
+
+  return lines.join('\r\n');
+}
+
+// Render CSV as an HTML table for visual preview
+function csvToTable(csvStr){
+  // Split into the two sections (separated by blank line)
+  const sections=csvStr.split(/\r?\n\r?\n/);
+  let html='';
+  for(const sec of sections){
+    const rows=sec.trim().split(/\r?\n/).map(r=>r.split(',').map(c=>{
+      c=c.trim();
+      if(c.startsWith('"')&&c.endsWith('"'))c=c.slice(1,-1).replace(/""/g,'"');
+      return c;
+    }));
+    if(rows.length<2)continue;
+    const headers=rows[0];
+    html+=`<div class="csv-section-label">${escHtml(headers[0])} section</div>`;
+    html+='<table class="csv-view"><thead><tr>';
+    // skip the "Section" column (index 0) in display — keep it in raw CSV only
+    for(let i=1;i<headers.length;i++)html+=`<th>${escHtml(headers[i])}</th>`;
+    html+='</tr></thead><tbody>';
+    for(let r=1;r<rows.length;r++){
+      html+='<tr>';
+      for(let c=1;c<rows[r].length;c++)html+=`<td>${escHtml(rows[r][c]||'')}</td>`;
+      html+='</tr>';
+    }
+    html+='</tbody></table>';
+  }
+  return html;
+}
+
+// ── UI ───────────────────────────────────────────────────────────────────────
+const dropzone=document.getElementById('dropzone');
+const fileInput=document.getElementById('fileInput');
+const results=document.getElementById('results');
+const batchBar=document.getElementById('batchBar');
+const batchCount=document.getElementById('batchCount');
+const copyAllMdBtn=document.getElementById('copyAllMd');
+const copyAllJsonBtn=document.getElementById('copyAllJson');
+const copyAllCsvBtn=document.getElementById('copyAllCsv');
+
+// stores: filename -> { md, json }
+const cards=new Map();
+
+dropzone.addEventListener('dragover',e=>{e.preventDefault();dropzone.classList.add('drag-over');});
+dropzone.addEventListener('dragleave',()=>dropzone.classList.remove('drag-over'));
+dropzone.addEventListener('drop',e=>{e.preventDefault();dropzone.classList.remove('drag-over');handleFiles(e.dataTransfer.files);});
+fileInput.addEventListener('change',e=>handleFiles(e.target.files));
+
+copyAllMdBtn.addEventListener('click',()=>{
+  const all=[...cards.values()].map(v=>v.md).join('\n\n---\n\n');
+  navigator.clipboard.writeText(all).then(()=>{copyAllMdBtn.textContent='Copied!';setTimeout(()=>copyAllMdBtn.textContent='Copy All Markdown',1800);});
+});
+
+copyAllJsonBtn.addEventListener('click',()=>{
+  const all=[...cards.values()].map(v=>v.jsonObj);
+  navigator.clipboard.writeText(JSON.stringify(all,null,2)).then(()=>{copyAllJsonBtn.textContent='Copied!';setTimeout(()=>copyAllJsonBtn.textContent='Copy All JSON',1800);});
+});
+
+copyAllCsvBtn.addEventListener('click',()=>{
+  // Combine all files: each file gets its own recipients + fields blocks, separated by a double blank line
+  const all=[...cards.values()].map((v,i)=>{
+    const fname=[...cards.keys()][i];
+    return `# ${fname}\r\n`+v.csvStr;
+  }).join('\r\n\r\n');
+  navigator.clipboard.writeText(all).then(()=>{copyAllCsvBtn.textContent='Copied!';setTimeout(()=>copyAllCsvBtn.textContent='Copy All CSV',1800);});
+});
+
+
+
+
+
+// ── EML parser ──────────────────────────────────────────────────────────────
+// Parses RFC 2822 plain-text .eml files entirely in the browser.
+// Handles: quoted-printable, base64, multipart/alternative, multipart/mixed,
+// nested forwarded messages (message/rfc822 inline attachments).
+
+function decodeQuotedPrintable(str) {
+  return str
+    .replace(/=\r?\n/g, '')           // soft line breaks
+    .replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function decodeBase64Body(str) {
+  try {
+    const bin = atob(str.replace(/\s+/g, ''));
+    // Convert binary string to UTF-8 aware string
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch { return str; }
+}
+
+function decodeRfc2047Word(encoded) {
+  // =?charset?encoding?text?=
+  return encoded.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, charset, enc, text) => {
+    try {
+      if (enc.toUpperCase() === 'B') {
+        const bin = atob(text);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder(charset, { fatal: false }).decode(bytes);
+      } else {
+        // Q encoding: _ = space, =XX = hex byte
+        const qStr = text.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        return qStr;
+      }
+    } catch { return text; }
+  });
+}
+
+function parseEmlHeaders(headerBlock) {
+  // Unfold multi-line headers (continuation lines start with whitespace)
+  const unfolded = headerBlock.replace(/\r?\n([ \t]+)/g, ' ');
+  const headers = {};
+  for (const line of unfolded.split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx < 1) continue;
+    const key = line.slice(0, idx).trim().toLowerCase();
+    const val = decodeRfc2047Word(line.slice(idx + 1).trim());
+    if (!(key in headers)) headers[key] = val;
+    else {
+      // Allow multiple values (e.g. multiple Received headers)
+      if (!Array.isArray(headers[key])) headers[key] = [headers[key]];
+      headers[key].push(val);
+    }
+  }
+  return headers;
+}
+
+function extractEmlPlainText(rawBody, contentType, transferEncoding) {
+  let text = rawBody;
+  const te = (transferEncoding || '').toLowerCase().trim();
+  const ct = (contentType || '').toLowerCase();
+
+  if (te === 'quoted-printable') text = decodeQuotedPrintable(text);
+  else if (te === 'base64') text = decodeBase64Body(text);
+
+  // If it's HTML, strip tags for plain-text fallback
+  if (ct.includes('text/html')) {
+    text = text.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s{2,}/g, ' ');
+  }
+  return text;
+}
+
+function getBoundary(contentType) {
+  const m = contentType.match(/boundary\s*=\s*"?([^";]+)"?/i);
+  return m ? m[1].trim() : null;
+}
+
+// Recursively walk MIME parts, collect plain-text content
+function walkMimeParts(rawText, contentType, transferEncoding, depth) {
+  if (depth > 8) return '';
+  const ct = (contentType || 'text/plain').toLowerCase();
+
+  if (ct.startsWith('multipart/')) {
+    const boundary = getBoundary(contentType);
+    if (!boundary) return rawText;
+    const delimiter = '--' + boundary;
+    const parts = rawText.split(new RegExp('\\r?\\n?' + escapeRegex(delimiter) + '(?:--)?\\r?\\n?'));
+    let plainText = '';
+    for (const part of parts.slice(1)) {
+      if (!part || part.trim() === '--') continue;
+      const sepIdx = part.search(/\r?\n\r?\n/);
+      if (sepIdx === -1) continue;
+      const partHeaders = parseEmlHeaders(part.slice(0, sepIdx));
+      const partBody = part.slice(sepIdx).replace(/^\r?\n/, '');
+      const partCt = partHeaders['content-type'] || 'text/plain';
+      const partTe = partHeaders['content-transfer-encoding'] || '';
+      const result = walkMimeParts(partBody, partCt, partTe, depth + 1);
+      if (result && !plainText) plainText = result; // prefer first plain/text part
+    }
+    return plainText;
+  }
+
+  if (ct.startsWith('text/plain')) {
+    return extractEmlPlainText(rawText, ct, transferEncoding);
+  }
+  if (ct.startsWith('text/html') && depth > 0) {
+    // Use HTML as last resort if no plain text found
+    return extractEmlPlainText(rawText, ct, transferEncoding);
+  }
+  if (ct.startsWith('message/rfc822')) {
+    // Forwarded/inline message — parse recursively
+    return parseEMLText(rawText, depth + 1).body;
+  }
+  return '';
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseAddressList(str) {
+  if (!str) return [];
+  const recipients = [];
+  // Split on commas not inside quotes
+  const parts = str.match(/(?:[^,"]|"[^"]*")+/g) || [str];
+  for (const part of parts) {
+    const p = part.trim();
+    const angleMatch = p.match(/^(.*?)\s*<([^>]+)>\s*$/);
+    if (angleMatch) {
+      recipients.push({ name: decodeRfc2047Word(angleMatch[1].replace(/"/g, '').trim()), email: angleMatch[2].trim() });
+    } else if (p.includes('@')) {
+      recipients.push({ name: '', email: p });
+    } else if (p) {
+      recipients.push({ name: p, email: '' });
+    }
+  }
+  return recipients;
+}
+
+// Main EML parse function — returns same shape as parseMSG
+function parseEMLText(text, depth) {
+  depth = depth || 0;
+  // Split headers from body on first blank line
+  const sepIdx = text.search(/\r?\n\r?\n/);
+  if (sepIdx === -1) return { subject: '(No Subject)', senderName: '', senderEmail: '', displayTo: '', displayCC: '', recipients: [], body: text, sentTime: null };
+
+  const headerBlock = text.slice(0, sepIdx);
+  const bodyRaw = text.slice(sepIdx).replace(/^\r?\n/, '');
+  const h = parseEmlHeaders(headerBlock);
+
+  const subject = h['subject'] || '(No Subject)';
+  const sentTime = h['date'] || null;
+  const contentType = h['content-type'] || 'text/plain';
+  const transferEncoding = h['content-transfer-encoding'] || '';
+
+  // Sender
+  const fromRaw = h['from'] || '';
+  const fromParsed = parseAddressList(fromRaw)[0] || { name: '', email: '' };
+  const senderName = fromParsed.name;
+  const senderEmail = fromParsed.email;
+
+  // Recipients
+  const toList = parseAddressList(h['to'] || '').map(r => ({ ...r, type: 'To' }));
+  const ccList = parseAddressList(h['cc'] || '').map(r => ({ ...r, type: 'CC' }));
+  const bccList = parseAddressList(h['bcc'] || '').map(r => ({ ...r, type: 'BCC' }));
+  const recipients = [...toList, ...ccList, ...bccList];
+  const displayTo = toList.map(r => r.name || r.email).join(', ');
+  const displayCC = ccList.map(r => r.name || r.email).join(', ');
+
+  const body = walkMimeParts(bodyRaw, contentType, transferEncoding, depth);
+
+  return { subject, senderName, senderEmail, displayTo, displayCC, recipients, body, sentTime };
+}
+
+function parseEML(text) {
+  return parseEMLText(text, 0);
+}
+
+// ── File handler (MSG + EML) ─────────────────────────────────────────────────
+function handleFiles(fileList){
+  for(const file of fileList){
+    const nameLower = file.name.toLowerCase();
+    if (nameLower.endsWith('.eml')) {
+      // EML: read as text
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const msg = parseEML(e.target.result);
+          const md = buildMarkdown(file.name, msg);
+          const jsonObj = buildJSON(msg);
+          const csvStr = buildCSV(jsonObj);
+          addCard(file.name, md, jsonObj, csvStr);
+        } catch(err) { addError(file.name, err.message); }
+      };
+      reader.readAsText(file, 'utf-8');
+    } else if (nameLower.endsWith('.msg')) {
+      const reader=new FileReader();
+      reader.onload=e=>{
+        try{
+          const bytes=new Uint8Array(e.target.result);
+          const msg=parseMSG(bytes);
+          const md=buildMarkdown(file.name,msg);
+          const jsonObj=buildJSON(msg);
+          const csvStr=buildCSV(jsonObj);
+          addCard(file.name,md,jsonObj,csvStr);
+        }catch(err){addError(file.name,err.message);}
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      addError(file.name, 'Unsupported format — please upload a .msg or .eml file');
+    }
+  }
+}
+
+function addCard(filename,md,jsonObj,csvStr){
+  cards.set(filename,{md,jsonObj,csvStr});updateBatch();
+  const jsonStr=JSON.stringify(jsonObj,null,2);
+  const card=document.createElement('div');card.className='card';
+  const tid='t'+Math.random().toString(36).slice(2);
+  card.innerHTML=`
+    <div class="card-header">
+      <div class="card-filename" title="${escHtml(filename)}">${escHtml(filename)}</div>
+      <div class="card-actions">
+        <button class="btn btn-copy" data-tid="${tid}">Copy MD</button>
+        <button class="btn btn-json" data-tid="${tid}">Copy JSON</button>
+        <button class="btn btn-csv" data-tid="${tid}">Copy CSV</button>
+        <button class="btn btn-remove">Remove</button>
+      </div>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-tab="${tid}-preview">Preview</button>
+      <button class="tab" data-tab="${tid}-raw">Raw MD</button>
+      <button class="tab" data-tab="${tid}-json">JSON</button>
+      <button class="tab" data-tab="${tid}-csv">CSV</button>
+    </div>
+    <div class="tab-content active" id="${tid}-preview"><div class="md-preview">${marked.parse(md)}</div></div>
+    <div class="tab-content" id="${tid}-raw"><pre class="md-raw">${escHtml(md)}</pre></div>
+    <div class="tab-content" id="${tid}-json"><pre class="json-view">${highlightJSON(jsonStr)}</pre></div>
+    <div class="tab-content" id="${tid}-csv">
+      ${csvToTable(csvStr)}
+      <div class="csv-section-label" style="margin-top:20px;">Raw CSV</div>
+      <pre class="csv-raw">${escHtml(csvStr)}</pre>
+    </div>`;
+
+  card.querySelector('.btn-remove').addEventListener('click',()=>{cards.delete(filename);card.remove();updateBatch();});
+
+  card.querySelector('.btn-copy').addEventListener('click',function(){
+    navigator.clipboard.writeText(md).then(()=>{this.textContent='Copied!';this.classList.add('copied');setTimeout(()=>{this.textContent='Copy MD';this.classList.remove('copied');},1800);});
+  });
+
+  card.querySelector('.btn-json').addEventListener('click',function(){
+    navigator.clipboard.writeText(jsonStr).then(()=>{this.textContent='Copied!';this.classList.add('copied');setTimeout(()=>{this.textContent='Copy JSON';this.classList.remove('copied');},1800);});
+  });
+
+  card.querySelector('.btn-csv').addEventListener('click',function(){
+    navigator.clipboard.writeText(csvStr).then(()=>{this.textContent='Copied!';this.classList.add('copied');setTimeout(()=>{this.textContent='Copy CSV';this.classList.remove('copied');},1800);});
+  });
+
+  card.querySelectorAll('.tab').forEach(tab=>{
+    tab.addEventListener('click',()=>{
+      card.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+      card.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
+      tab.classList.add('active');document.getElementById(tab.dataset.tab).classList.add('active');
+    });
+  });
+
+  results.appendChild(card);
+}
+
+function addError(fn,msg){
+  const card=document.createElement('div');card.className='card';
+  card.innerHTML=`<div class="card-header"><div class="card-filename">${escHtml(fn)}</div></div><div class="error-card">&#9888; Error: ${escHtml(msg)}</div>`;
+  results.appendChild(card);
+}
+
+function updateBatch(){
+  if(cards.size>1){batchBar.classList.add('visible');batchCount.textContent=`${cards.size} files extracted`;}
+  else batchBar.classList.remove('visible');
+}
+
+// ── App-level tab switching ──────────────────────────────────────────────────
+document.querySelectorAll('.app-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.app-tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.app-panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById(tab.dataset.panel).classList.add('active');
+  });
+});
+
+// ── Settlement fields to extract (key = display label, patterns to search) ──
+// Tries each regex pattern in order; takes first match found in the PDF text.
+const SETTLEMENT_FIELDS = [
+  { label: 'Ref No',               aliases: ['Ref No', 'Ref No.', 'Reference No'] },
+  { label: 'Deal Type',            aliases: ['Deal Type'] },
+  { label: 'Date',                 aliases: ['Date'] },
+  { label: 'Instrument',           aliases: ['Instrument'] },
+  { label: 'Security Name',        aliases: ['Security Name'] },
+  { label: 'Issuer',               aliases: ['Issuer'] },
+  { label: 'Buyer',                aliases: ['Buyer'] },
+  { label: 'BIC Buyer',            aliases: ['BIC Buyer'] },
+  { label: 'Seller',               aliases: ['Seller'] },
+  { label: 'BIC Seller',           aliases: ['BIC Seller'] },
+  { label: 'Currency',             aliases: ['Currency'] },
+  { label: 'Trade Date',           aliases: ['Trade Date'] },
+  { label: 'Value Date',           aliases: ['Value Date', 'Settlement Date'] },
+  { label: 'Maturity Date',        aliases: ['Maturity Date'] },
+  { label: 'Face Value',           aliases: ['Face Value', 'Nominal', 'Nominal Value'] },
+  { label: 'Price',                aliases: ['Price'] },
+  { label: 'Coupon Rate',          aliases: ['Coupon rate', 'Coupon Rate'] },
+  { label: 'Yield',                aliases: ['Yield', 'Return'] },
+  { label: 'Previous Coupon Date', aliases: ['Previous Coupon Date'] },
+  { label: 'Next Coupon Date',     aliases: ['Next Coupon Date'] },
+  { label: 'Proceed',              aliases: ['Proceed', 'Proceeds'] },
+  { label: 'Accrued Profit',       aliases: ['Accrued Profit', 'Accrued Interest'] },
+  { label: 'Premium/Discount',     aliases: ['Premium/Discount', 'Premium / Discount'] },
+  { label: 'Total Proceeds',       aliases: ['Total Proceeds', 'Total Proceed'] },
+];
+
+// ── PDF data store ───────────────────────────────────────────────────────────
+const pdfRows = []; // array of { filename, fields: {label: value} }
+
+// ── PDF.js setup ─────────────────────────────────────────────────────────────
+function initPdfJs() {
+  if (typeof pdfjsLib === 'undefined') return false;
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  return true;
+}
+
+// ── Extract text from a PDF ArrayBuffer using PDF.js ─────────────────────────
+async function extractPdfText(arrayBuffer) {
+  if (!initPdfJs()) throw new Error('PDF.js not loaded — check internet connection and reload');
+  const pdf = await pdfjsLib.getDocument({
+    data: arrayBuffer,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    disableWorker: true,
+  }).promise;
+  const pageTexts = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let lastY = null, line = '';
+    const lines = [];
+    for (const item of content.items) {
+      if (!item.str) continue;
+      const y = item.transform ? Math.round(item.transform[5]) : 0;
+      if (lastY !== null && Math.abs(y - lastY) > 2) {
+        if (line.trim()) lines.push(line.trim());
+        line = item.str;
+      } else {
+        line += (!line.endsWith(' ') && item.str && !item.str.startsWith(' ') ? ' ' : '') + item.str;
+      }
+      lastY = y;
+    }
+    if (line.trim()) lines.push(line.trim());
+    pageTexts.push(lines.join('\n'));
+  }
+  return pageTexts.join('\n');
+}
+
+// ── Extract settlement fields from raw PDF text ───────────────────────────────
+// ── Extract settlement fields from raw PDF text ───────────────────────────────
+// Strategy: parse every line as "Key : Value" (colon-delimited), build a
+// case-insensitive lookup map, then match each SETTLEMENT_FIELDS alias against it.
+// ── Extract settlement fields from raw PDF text ───────────────────────────────
+// Strategy: for each line, split on spaced " : " to capture multiple key:value
+// pairs per line (e.g. "Fax No : Date : 28 January 2026" yields both).
+// Build a case-insensitive lookup map, then match SETTLEMENT_FIELDS aliases.
+function extractSettlementFields(text) {
+  const kvMap = new Map();
+
+  for (const line of text.split(/\r?\n/)) {
+    // Split on " : " (space-colon-space) to handle multiple pairs per line
+    const parts = line.split(/\s+:\s+/);
+    // parts = [key0, key1/val0, key2/val1, ...] interleaved
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = parts[i].trim();
+      const val = parts[i + 1].trim();
+      if (!key || !/[a-zA-Z]/.test(key)) continue;
+      // Key must be plausibly short (field names are never sentences)
+      if (key.length > 40) continue;
+      const norm = key.toLowerCase().replace(/\s+/g, ' ');
+      if (!kvMap.has(norm)) kvMap.set(norm, val); // first occurrence wins
+    }
+  }
+
+  // Match each field's aliases against the map
+  const result = {};
+  for (const field of SETTLEMENT_FIELDS) {
+    let found = '';
+    for (const alias of field.aliases) {
+      const norm = alias.toLowerCase().replace(/\s+/g, ' ');
+      if (kvMap.has(norm) && kvMap.get(norm) !== '') {
+        found = kvMap.get(norm);
+        break;
+      }
+    }
+    result[field.label] = found;
+  }
+  return result;
+}
+
+// ── Render / refresh the settlement table ────────────────────────────────────
+function renderSettlementTable() {
+  const head = document.getElementById('settlementHead');
+  const body = document.getElementById('settlementBody');
+  const area = document.getElementById('pdfTableArea');
+  const empty = document.getElementById('pdfEmpty');
+  const statusText = document.getElementById('pdfStatusText');
+
+  if (pdfRows.length === 0) {
+    area.style.display = 'none';
+    empty.style.display = 'block';
+    return;
+  }
+
+  area.style.display = 'block';
+  empty.style.display = 'none';
+  statusText.innerHTML = `<span class="pdf-status-count">${pdfRows.length}</span> file${pdfRows.length > 1 ? 's' : ''} extracted`;
+
+  // Build header
+  const cols = ['File', ...SETTLEMENT_FIELDS.map(f => f.label)];
+  head.innerHTML = cols.map(c => `<th>${escHtml(c)}</th>`).join('');
+
+  // Build rows
+  body.innerHTML = pdfRows.map(row => {
+    const cells = [
+      `<td class="filename" title="${escHtml(row.filename)}">${escHtml(row.filename)}</td>`,
+      ...SETTLEMENT_FIELDS.map(f => {
+        const val = row.fields[f.label] || '';
+        const cls = f.label === 'ISIN' ? ' class="isin"' : val ? '' : ' class="empty"';
+        return `<td${cls}>${val ? escHtml(val) : '—'}</td>`;
+      })
+    ];
+    return `<tr>${cells.join('')}</tr>`;
+  }).join('');
+}
+
+// ── Export table as CSV ───────────────────────────────────────────────────────
+function exportPdfCsv() {
+  const cols = ['File', ...SETTLEMENT_FIELDS.map(f => f.label)];
+  const rows = [cols.map(csvCell).join(',')];
+  for (const row of pdfRows) {
+    rows.push([
+      csvCell(row.filename),
+      ...SETTLEMENT_FIELDS.map(f => csvCell(row.fields[f.label] || ''))
+    ].join(','));
+  }
+  const csv = rows.join('\r\n');
+  // Download as file
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'settlement-data.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ── Handle PDF file uploads ───────────────────────────────────────────────────
+async function handlePdfFiles(fileList) {
+  const spinner = document.getElementById('pdfSpinner');
+  spinner.style.display = 'inline';
+  renderSettlementTable(); // show table area early
+
+  for (const file of fileList) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      alert(`Skipped "${file.name}" — only PDF files are supported here`);
+      continue;
+    }
+    // Skip duplicates
+    if (pdfRows.find(r => r.filename === file.name)) continue;
+
+    try {
+      const buf = await file.arrayBuffer();
+      const text = await extractPdfText(buf);
+      const fields = extractSettlementFields(text);
+      pdfRows.push({ filename: file.name, fields });
+    } catch (err) {
+      pdfRows.push({ filename: file.name, fields: Object.fromEntries(
+        SETTLEMENT_FIELDS.map(f => [f.label, f.label === 'ISIN' ? 'ERROR: ' + err.message : ''])
+      )});
+    }
+  }
+
+  spinner.style.display = 'none';
+  renderSettlementTable();
+}
+
+// ── PDF dropzone wiring ───────────────────────────────────────────────────────
+const dropzonePdf = document.getElementById('dropzonePdf');
+const fileInputPdf = document.getElementById('fileInputPdf');
+
+dropzonePdf.addEventListener('dragover', e => { e.preventDefault(); dropzonePdf.classList.add('drag-over'); });
+dropzonePdf.addEventListener('dragleave', () => dropzonePdf.classList.remove('drag-over'));
+dropzonePdf.addEventListener('drop', e => {
+  e.preventDefault(); dropzonePdf.classList.remove('drag-over');
+  handlePdfFiles(e.dataTransfer.files);
+});
+fileInputPdf.addEventListener('change', e => handlePdfFiles(e.target.files));
+
+document.getElementById('btnExportCsv').addEventListener('click', function() {
+  exportPdfCsv();
+  this.textContent = 'Downloaded!';
+  this.classList.add('copied');
+  setTimeout(() => { this.textContent = 'Export CSV'; this.classList.remove('copied'); }, 1800);
+});
+document.getElementById('btnClearPdf').addEventListener('click', () => {
+  pdfRows.length = 0;
+  renderSettlementTable();
+});
+
+
+// ── Combined View ────────────────────────────────────────────────────────────
+// Columns shown in combined table (label: column header, msgKey: field to pull
+// from MSG body_fields, pdfKey: label in SETTLEMENT_FIELDS)
+const COMBINED_COLS = [
+  { header: 'ISIN',          msgKey: null,          pdfKey: 'Security Name' },
+  { header: 'Trade Date',    msgKey: 'Trade Date',   pdfKey: 'Trade Date'   },
+  { header: 'Value Date',    msgKey: 'Settlement',   pdfKey: 'Value Date'   },
+  { header: 'Issuer',        msgKey: null,           pdfKey: 'Issuer'       },
+  { header: 'Buyer',         msgKey: null,           pdfKey: 'Buyer'        },
+  { header: 'Seller',        msgKey: null,           pdfKey: 'Seller'       },
+  { header: 'Face Value',    msgKey: null,           pdfKey: 'Face Value'   },
+  { header: 'Yield',         msgKey: 'Return',       pdfKey: 'Yield'        },
+  { header: 'Price',         msgKey: 'Price',        pdfKey: 'Price'        },
+  { header: 'Total Proceeds',msgKey: null,           pdfKey: 'Total Proceeds'},
+];
+
+// Extract ISIN from an MSG jsonObj (first ISIN_n found)
+function getMsgIsin(jsonObj) {
+  if (!jsonObj || !jsonObj.body_fields) return '';
+  for (const [k, v] of Object.entries(jsonObj.body_fields)) {
+    if (/^ISIN_\d+$/i.test(k)) return Array.isArray(v) ? v[0] : v;
+  }
+  // also check subject
+  const m = (jsonObj.subject || '').match(/ISIN\s*[:\-]?\s*([A-Z0-9]{6,20})/i);
+  return m ? m[1].toUpperCase() : '';
+}
+
+// Extract Security Name from a PDF row
+function getPdfIsin(pdfRow) {
+  const sn = (pdfRow.fields['Security Name'] || '').trim();
+  if (sn) return sn.toUpperCase();
+  return '';
+}
+
+// Derive a Security Name key from a full ISIN for matching.
+// Rule: strip the first 3 characters (country/market prefix e.g. "MYB")
+//       and remove the last character (check digit).
+// e.g.  MYBVI2601661  ->  VI260166
+function isinToSecurityKey(isin) {
+  if (!isin || isin.length < 5) return isin;
+  return isin.slice(3, -1).toUpperCase();
+}
+
+function buildCombinedRows() {
+  const rows = [];
+  let groupId = 0;
+
+  // Build PDF lookup keyed by Security Name (the derived ISIN key stored in PDFs)
+  const pdfBySecurityName = new Map();
+  for (const pdfRow of pdfRows) {
+    const sn = getPdfIsin(pdfRow);
+    if (sn) pdfBySecurityName.set(sn, pdfRow);
+  }
+
+  // Track which PDFs have been matched (by Security Name key)
+  const matchedPdfKeys = new Set();
+
+  // ── MSG / EML rows ────────────────────────────────────────────────────────
+  for (const [filename, card] of cards.entries()) {
+    const msgIsin = getMsgIsin(card.jsonObj).toUpperCase();
+    const derivedKey = msgIsin ? isinToSecurityKey(msgIsin) : '';
+    const matchedPdf = derivedKey ? pdfBySecurityName.get(derivedKey) : null;
+    if (matchedPdf) { matchedPdfKeys.add(derivedKey); groupId++; }
+
+    const bf = card.jsonObj.body_fields || {};
+    // MSG / EML row
+    rows.push({
+      type:      matchedPdf ? 'matched' : 'msg',
+      source:    'MSG',
+      file:      filename,
+      matched:   !!matchedPdf,
+      groupId:   matchedPdf ? groupId : 0,
+      pairFirst: true,
+      isin:      msgIsin || bf['ISIN'] || '',
+      data: {
+        'ISIN':           msgIsin,
+        'Trade Date':     bf['Trade Date'] || bf['trade date'] || '',
+        'Value Date':     bf['Settlement'] || bf['Value Date'] || bf['Settlement Date'] || '',
+        'Issuer':         bf['Issuer'] || bf['issuer'] || '',
+        'Buyer':          bf['To'] || bf['Buyer'] || '',
+        'Seller':         (() => {
+          // 'At' in VCON emails is the counterparty/seller (e.g. "MALAYAN BANKING BERHAD").
+          // However 'At' can appear twice — once as a forwarded-header timestamp
+          // ("At: 04/22/26 16:57:50 UTC+8:00") and once as the institution name.
+          // Pick the first value that does NOT look like a date/time string.
+          const atVals = bf['At'] ? (Array.isArray(bf['At']) ? bf['At'] : [bf['At']]) : [];
+          const DATE_RE = /^\d{2}[\/\-]\d{2}[\/\-]\d{2,4}/;
+          const seller = atVals.find(v => !DATE_RE.test(v.trim())) || atVals[0] || bf['Seller'] || '';
+          return seller.trim();
+        })(),
+        'Face Value':     bf['Face Value'] || '',
+        'Yield':          bf['Return'] || bf['Yield'] || bf['yield'] || '',
+        'Price':          bf['Price'] || '',
+        'Total Proceeds': (bf['** Total'] || bf['Total'] || bf['Total Proceeds'] || '').replace(/\s*\*+\s*$/,'').trim(),
+      }
+    });
+
+    // When matched — also emit the PDF row immediately after (paired)
+    if (matchedPdf) {
+      const pdfIsin = getPdfIsin(matchedPdf).toUpperCase();
+      rows.push({
+        type:      'matched',
+        source:    'PDF',
+        file:      matchedPdf.filename,
+        matched:   true,
+        groupId:   groupId,
+        pairFirst: false,
+        isin:      pdfIsin,
+        data: {
+          'ISIN':           pdfIsin,
+          'Trade Date':     matchedPdf.fields['Trade Date'] || '',
+          'Value Date':     matchedPdf.fields['Value Date'] || '',
+          'Issuer':         matchedPdf.fields['Issuer'] || '',
+          'Buyer':          matchedPdf.fields['Buyer'] || '',
+          'Seller':         matchedPdf.fields['Seller'] || '',
+          'Face Value':     matchedPdf.fields['Face Value'] || '',
+          'Yield':          matchedPdf.fields['Yield'] || '',
+          'Price':          matchedPdf.fields['Price'] || '',
+          'Total Proceeds': matchedPdf.fields['Total Proceeds'] || '',
+        }
+      });
+    }
+  }
+
+  // ── PDF rows (unmatched only) ─────────────────────────────────────────────
+  for (const pdfRow of pdfRows) {
+    const isin = getPdfIsin(pdfRow).toUpperCase();
+    if (matchedPdfKeys.has(isin)) continue; // already shown as paired row above
+    rows.push({
+      type:      'pdf',
+      source:    'PDF',
+      file:      pdfRow.filename,
+      matched:   false,
+      groupId:   0,
+      pairFirst: true,
+      isin:      isin,
+      data: {
+        'ISIN':           isin,
+        'Trade Date':     pdfRow.fields['Trade Date'] || '',
+        'Value Date':     pdfRow.fields['Value Date'] || '',
+        'Issuer':         pdfRow.fields['Issuer'] || '',
+        'Buyer':          pdfRow.fields['Buyer'] || '',
+        'Seller':         pdfRow.fields['Seller'] || '',
+        'Face Value':     pdfRow.fields['Face Value'] || '',
+        'Yield':          pdfRow.fields['Yield'] || '',
+        'Price':          pdfRow.fields['Price'] || '',
+        'Total Proceeds': pdfRow.fields['Total Proceeds'] || '',
+      }
+    });
+  }
+
+  return rows;
+}
+
+function renderCombinedTable() {
+  const empty = document.getElementById('combinedEmpty');
+  const wrap  = document.getElementById('combinedTableWrap');
+  const head  = document.getElementById('combinedHead');
+  const body  = document.getElementById('combinedBody');
+
+  const totalItems = cards.size + pdfRows.length;
+  if (totalItems === 0) {
+    empty.style.display = 'block';
+    wrap.style.display  = 'none';
+    return;
+  }
+  empty.style.display = 'none';
+  wrap.style.display  = 'block';
+
+  const rows = buildCombinedRows();
+
+  // Header: ✔ | Source | File | ...cols
+  head.innerHTML = [
+    '<th style="width:32px;text-align:center;">✔</th>',
+    '<th>Source</th>',
+    '<th>File</th>',
+    ...COMBINED_COLS.map(c => `<th>${escHtml(c.header)}</th>`)
+  ].join('');
+
+  // Body — matched pairs share a group stripe; unmatched rows stand alone
+  body.innerHTML = rows.map((row, idx) => {
+    // Determine row class
+    let rowCls;
+    if (row.matched) {
+      // Alternate shade between groups so adjacent pairs are distinguishable
+      rowCls = (row.groupId % 2 === 0) ? 'combined-row-matched' : 'combined-row-matched combined-row-matched-alt';
+    } else {
+      rowCls = row.type === 'msg' ? 'combined-row-msg' : 'combined-row-pdf';
+    }
+
+    // Top border separator — add above the first row of every new group/block
+    const isNewGroup = idx === 0 || rows[idx - 1].groupId !== row.groupId || (!row.matched && !rows[idx-1].matched);
+    if (isNewGroup && row.matched && row.pairFirst) rowCls += ' pair-top';
+    if (row.matched && !row.pairFirst) rowCls += ' pair-bottom';
+
+    // Tick cell — both rows in a matched pair get ✔
+    const tick = row.matched
+      ? '<td class="tick-cell tick-yes">✔</td>'
+      : '<td class="tick-cell tick-no">—</td>';
+
+    const badge = row.source === 'MSG'
+      ? (row.file.toLowerCase().endsWith('.eml')
+          ? '<span class="source-badge badge-eml">EML</span>'
+          : '<span class="source-badge badge-msg">MSG</span>')
+      : '<span class="source-badge badge-pdf">PDF</span>';
+    const fileTd = `<td class="filename" title="${escHtml(row.file)}">${escHtml(row.file)}</td>`;
+    const dataTds = COMBINED_COLS.map(c => {
+      const val = row.data[c.header] || '';
+      const cls = c.header === 'ISIN' ? ' class="isin"' : val ? '' : ' class="empty"';
+      return `<td${cls}>${val ? escHtml(val) : '—'}</td>`;
+    }).join('');
+    return `<tr class="${rowCls}">${tick}<td>${badge}</td>${fileTd}${dataTds}</tr>`;
+  }).join('');
+}
+
+// Export combined table as CSV
+function exportCombinedCsv() {
+  const rows = buildCombinedRows();
+  const headers = ['Matched', 'Group', 'Source', 'File', ...COMBINED_COLS.map(c => c.header)];
+  const csvRows = [headers.map(csvCell).join(',')];
+  for (const row of rows) {
+    csvRows.push([
+      csvCell(row.matched ? 'Yes' : 'No'),
+      csvCell(row.matched ? String(row.groupId) : ''),
+      csvCell(row.source),
+      csvCell(row.file),
+      ...COMBINED_COLS.map(c => csvCell(row.data[c.header] || ''))
+    ].join(','));
+  }
+  const blob = new Blob([csvRows.join('\r\n')], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  a.download = 'settlement-combined.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('btnExportCombined').addEventListener('click', function() {
+  exportCombinedCsv();
+  this.textContent = 'Downloaded!'; this.classList.add('copied');
+  setTimeout(() => { this.textContent = 'Export CSV'; this.classList.remove('copied'); }, 1800);
+});
+document.getElementById('btnRefreshCombined').addEventListener('click', renderCombinedTable);
+
+// Auto-refresh combined table whenever MSG cards or PDF rows change
+// We hook into addCard removal and pdfRows mutations by wrapping the render calls
+const _origUpdateBatch = updateBatch;
+window.updateBatch = function() { _origUpdateBatch(); renderCombinedTable(); };
+
+const _origRenderPdf = renderSettlementTable;
+window.renderSettlementTable = function() { _origRenderPdf(); renderCombinedTable(); };
+
+// Also refresh when switching to the combined tab
+document.querySelectorAll('.app-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    if (tab.dataset.panel === 'panel-combined') renderCombinedTable();
+  });
+});
+
+function escHtml(str){return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+</script>
+</body>
+</html>
